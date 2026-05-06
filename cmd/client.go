@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/shareup/fastmail/internal/auth"
 	"github.com/shareup/fastmail/internal/jmap"
@@ -18,12 +19,24 @@ func newJMAPClient(stderr io.Writer) (JMAPClient, error) {
 	}
 
 	var cache *jmap.FileSessionCache
-	fetcher := jmap.SessionFetcher(&jmap.HTTPSessionFetcher{})
-	if sessionCache, cacheErr := jmap.DefaultSessionCache(); cacheErr == nil {
-		cache = sessionCache
-		fetcher = &jmap.CachedSessionFetcher{
-			Cache:   sessionCache,
-			Fetcher: fetcher,
+	sessionFetcher := &jmap.HTTPSessionFetcher{}
+	testMode := os.Getenv("FASTMAIL_TEST_MODE") == "1"
+	// Used by the integration suite to point at tests/fakemail.
+	if testMode {
+		sessionURL := os.Getenv("FASTMAIL_TEST_JMAP_SESSION_URL")
+		if sessionURL == "" {
+			return nil, fmt.Errorf("FASTMAIL_TEST_JMAP_SESSION_URL is required when FASTMAIL_TEST_MODE=1")
+		}
+		sessionFetcher.URL = sessionURL
+	}
+	fetcher := jmap.SessionFetcher(sessionFetcher)
+	if !testMode {
+		if sessionCache, cacheErr := jmap.DefaultSessionCache(); cacheErr == nil {
+			cache = sessionCache
+			fetcher = &jmap.CachedSessionFetcher{
+				Cache:   sessionCache,
+				Fetcher: fetcher,
+			}
 		}
 	}
 	session, err := fetcher.FetchSession(token)

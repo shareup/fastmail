@@ -12,6 +12,10 @@ fastmail
 # Output of the go coverage tool
 *.out
 coverage.html
+tmp/
+
+# Go cache
+.gocache
 
 # Go workspace file
 go.work

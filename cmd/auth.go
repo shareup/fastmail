@@ -87,10 +87,16 @@ func runAuthLogin(stdin io.Reader, stdout, stderr io.Writer, accountName string,
 
 	var token, username string
 
+	// Create a buffered reader for non-interactive mode (reused for all reads)
+	var reader *bufio.Reader
+	if !isTerminal() {
+		reader = bufio.NewReader(stdin)
+	}
+
 	if isTerminal() {
 		fmt.Fprint(stderr, "Username (email): ")
-		reader := bufio.NewReader(stdin)
-		line, err := reader.ReadString('\n')
+		lineReader := bufio.NewReader(stdin)
+		line, err := lineReader.ReadString('\n')
 		if err != nil {
 			return fmt.Errorf("failed to read username: %w", err)
 		}
@@ -106,7 +112,6 @@ func runAuthLogin(stdin io.Reader, stdout, stderr io.Writer, accountName string,
 		}
 	} else {
 		// Non-interactive: read from stdin, one line at a time
-		reader := bufio.NewReader(stdin)
 		line, err := readRequiredLine(reader, "expected username on first line of stdin")
 		if err != nil {
 			return err
@@ -127,14 +132,34 @@ func runAuthLogin(stdin io.Reader, stdout, stderr io.Writer, accountName string,
 		return fmt.Errorf("token is required")
 	}
 
+	// Prompt for app password (optional, for CalDAV/CardDAV)
+	var appPassword string
+	if isTerminal() {
+		fmt.Fprint(stderr, "App password (for CalDAV/CardDAV, Enter to skip): ")
+		appPassword, err = readSecret(stdin)
+		if stderr != nil {
+			fmt.Fprintln(stderr)
+		}
+		if err != nil {
+			return fmt.Errorf("failed to read app password: %w", err)
+		}
+	} else {
+		// Non-interactive: optional third line for app password (reuse same reader)
+		line, readErr := reader.ReadString('\n')
+		if readErr == nil || (readErr != nil && line != "") {
+			appPassword = strings.TrimSpace(line)
+		}
+	}
+
 	// Use email as account key unless --account was explicitly set
 	if accountName == "" {
 		accountName = username
 	}
 
 	cfg.SetAccount(accountName, &auth.Account{
-		Token:    token,
-		Username: username,
+		Token:       token,
+		Username:    username,
+		AppPassword: appPassword,
 	})
 
 	if err := auth.SaveConfig(cfg); err != nil {
@@ -163,7 +188,15 @@ func runAuthStatus(stdout, stderr io.Writer) error {
 		if name == cfg.Default {
 			marker = "*"
 		}
-		fmt.Fprintf(stdout, "%s %s\n", marker, acct.Username)
+		caldavStatus := "not configured"
+		if acct.AppPassword != "" {
+			caldavStatus = "configured"
+		}
+		if name != acct.Username {
+			fmt.Fprintf(stdout, "%s %s (account: %s) (CalDAV: %s)\n", marker, acct.Username, name, caldavStatus)
+		} else {
+			fmt.Fprintf(stdout, "%s %s (CalDAV: %s)\n", marker, acct.Username, caldavStatus)
+		}
 	}
 	return nil
 }
@@ -182,12 +215,12 @@ func runAuthLogout(stdout, stderr io.Writer, accountName string) error {
 		return fmt.Errorf("no account specified and no default account configured")
 	}
 
-	acct, _, err := cfg.GetAccount(accountName)
+	acct, resolvedName, err := cfg.GetAccount(accountName)
 	if err != nil {
 		return err
 	}
 
-	if err := cfg.RemoveAccount(accountName); err != nil {
+	if err := cfg.RemoveAccount(resolvedName); err != nil {
 		return err
 	}
 
@@ -195,7 +228,7 @@ func runAuthLogout(stdout, stderr io.Writer, accountName string) error {
 		return fmt.Errorf("failed to save config: %w", err)
 	}
 
-	fmt.Fprintf(stderr, "Logged out %s (account: %s)\n", acct.Username, accountName)
+	fmt.Fprintf(stderr, "Logged out %s (account: %s)\n", acct.Username, resolvedName)
 	return nil
 }
 
@@ -226,7 +259,15 @@ func runAuthDefault(stdout, stderr io.Writer, email string) error {
 			fmt.Fprintln(stderr, "No default account configured")
 			return nil
 		}
-		fmt.Fprintln(stdout, cfg.Default)
+		acct, name, err := cfg.GetAccount("")
+		if err != nil {
+			return err
+		}
+		if name != acct.Username {
+			fmt.Fprintf(stdout, "%s (account: %s)\n", acct.Username, name)
+		} else {
+			fmt.Fprintln(stdout, acct.Username)
+		}
 		return nil
 	}
 
@@ -238,7 +279,75 @@ func runAuthDefault(stdout, stderr io.Writer, email string) error {
 		return fmt.Errorf("failed to save config: %w", err)
 	}
 
-	fmt.Fprintf(stderr, "Default account set to %s\n", email)
+	acct, name, _ := cfg.GetAccount("")
+	if name != acct.Username {
+		fmt.Fprintf(stderr, "Default account set to %s (account: %s)\n", acct.Username, name)
+	} else {
+		fmt.Fprintf(stderr, "Default account set to %s\n", acct.Username)
+	}
+	return nil
+}
+
+var authSetAppPasswordCmd = &cobra.Command{
+	Use:   "set-app-password",
+	Short: "Set app password for CalDAV/CardDAV",
+	Long: `Set or update the app password for CalDAV/CardDAV access.
+
+Generate an app password at https://app.fastmail.com/settings/security/devicekeys`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		cmd.SilenceUsage = true
+		return runAuthSetAppPassword(os.Stdin, cmd.OutOrStdout(), cmd.ErrOrStderr(), account, isStdinTerminal)
+	},
+}
+
+func runAuthSetAppPassword(stdin io.Reader, stdout, stderr io.Writer, accountName string, isTerminal func() bool) error {
+	cfg, warnings, err := auth.LoadConfigWithWarnings()
+	printWarnings(stderr, warnings)
+	if err != nil {
+		return fmt.Errorf("failed to load config: %w", err)
+	}
+
+	if accountName == "" {
+		accountName = cfg.Default
+	}
+	if accountName == "" {
+		return fmt.Errorf("no account specified and no default account configured\nHint: run 'fastmail auth login' first")
+	}
+
+	acct, resolvedName, err := cfg.GetAccount(accountName)
+	if err != nil {
+		return err
+	}
+
+	var appPassword string
+	if isTerminal() {
+		fmt.Fprint(stderr, "App password: ")
+		appPassword, err = readSecret(stdin)
+		if stderr != nil {
+			fmt.Fprintln(stderr)
+		}
+		if err != nil {
+			return fmt.Errorf("failed to read app password: %w", err)
+		}
+	} else {
+		reader := bufio.NewReader(stdin)
+		line, readErr := readRequiredLine(reader, "expected app password on stdin")
+		if readErr != nil {
+			return readErr
+		}
+		appPassword = line
+	}
+
+	if appPassword == "" {
+		return fmt.Errorf("app password is required")
+	}
+
+	acct.AppPassword = appPassword
+	if err := auth.SaveConfig(cfg); err != nil {
+		return fmt.Errorf("failed to save config: %w", err)
+	}
+
+	fmt.Fprintf(stderr, "App password set for %s\n", resolvedName)
 	return nil
 }
 
@@ -247,5 +356,6 @@ func init() {
 	authCmd.AddCommand(authStatusCmd)
 	authCmd.AddCommand(authLogoutCmd)
 	authCmd.AddCommand(authDefaultCmd)
+	authCmd.AddCommand(authSetAppPasswordCmd)
 	rootCmd.AddCommand(authCmd)
 }

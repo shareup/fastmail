@@ -5,8 +5,10 @@ Run these commands against a real Fastmail account to verify the CLI works end-t
 - A Fastmail account with some emails in the inbox
 - A **read-only** API token (for read tests)
 - A **read-write** API token with submission permission (for send tests)
+- An **app password** for CalDAV/CardDAV (for calendar, event, and todo tests)
 
-Generate tokens at: https://app.fastmail.com/settings/security/tokens
+Generate API tokens at: https://app.fastmail.com/settings/security/tokens
+Generate app passwords at: https://app.fastmail.com/settings/security/devicekeys
 
 ---
 
@@ -167,6 +169,78 @@ stat -f '%Lp' ~/.fastmail/config.toml
 - Should save successfully
 - Final permissions should be `600`
 - Should continue to list accounts on stdout if any are configured
+
+### 1.13 Login with app password (interactive)
+
+```bash
+fm auth login
+```
+
+- Should prompt for username, API token, then "App password (for CalDAV/CardDAV, Enter to skip):"
+- Typed app password characters should not be echoed back to the terminal
+- Pressing Enter without typing anything should skip the app password (CalDAV: not configured)
+- Entering an app password should store it alongside the token
+- Exit code: 0
+
+### 1.14 Set app password
+
+```bash
+fm auth set-app-password
+```
+
+- Should prompt "App password: " on stderr
+- Should hide typed characters
+- Should print "App password set for {account}" to stderr
+- `fm auth status` should show "CalDAV: configured" for the account
+- Exit code: 0
+
+### 1.15 Auth status shows CalDAV status
+
+```bash
+fm auth status
+```
+
+- Format: `* user@fastmail.com (CalDAV: configured)` or `  user@fastmail.com (CalDAV: not configured)`
+- Accounts with app passwords show "configured", others show "not configured"
+- Exit code: 0
+
+### 1.16 Login non-interactive with 3-line stdin (username, token, app password)
+
+```bash
+printf 'user@example.com\ntoken\napp-password\n' | fm auth login
+fm auth status
+```
+
+- Should save all three credentials
+- `fm auth status` should show "CalDAV: configured" for the account
+- Clean up: `fm auth logout --account user@example.com`
+
+### 1.17 Login non-interactive with 2-line stdin (backward compat, no app password)
+
+```bash
+printf 'user@example.com\ntoken\n' | fm auth login
+fm auth status
+```
+
+- Should save username and token without error
+- `fm auth status` should show "CalDAV: not configured" for the account
+- Clean up: `fm auth logout --account user@example.com`
+
+### 1.18 CalDAV credential precedence
+
+```bash
+# Flag overrides config
+fm calendar list --app-password "bad-password"
+# Should fail with auth error, proving flag took precedence
+
+# Env var overrides config
+FASTMAIL_APP_PASSWORD=bad-password fm calendar list
+# Should fail with auth error, proving env var took precedence
+
+# Flag overrides env var
+FASTMAIL_APP_PASSWORD=bad-password fm calendar list --app-password "good-password"
+# Should succeed (if good-password is valid), proving flag took precedence
+```
 
 ---
 
@@ -1953,6 +2027,29 @@ fm email create forward --help
 fm identity --help
 fm identity list --help
 fm mailbox rename --help
+fm calendar --help
+fm calendar list --help
+fm calendar create --help
+fm calendar delete --help
+fm calendar rename --help
+fm event --help
+fm event list --help
+fm event show --help
+fm event create --help
+fm event update --help
+fm event delete --help
+fm event import --help
+fm event export --help
+fm todo --help
+fm todo list --help
+fm todo show --help
+fm todo create --help
+fm todo update --help
+fm todo complete --help
+fm todo delete --help
+fm todo import --help
+fm todo export --help
+fm auth set-app-password --help
 ```
 
 - All should print help text and exit 0
@@ -1986,6 +2083,29 @@ fm help email create reply
 fm help email create forward
 fm help identity
 fm help identity list
+fm help calendar
+fm help calendar list
+fm help calendar create
+fm help calendar delete
+fm help calendar rename
+fm help event
+fm help event list
+fm help event show
+fm help event create
+fm help event update
+fm help event delete
+fm help event import
+fm help event export
+fm help todo
+fm help todo list
+fm help todo show
+fm help todo create
+fm help todo update
+fm help todo complete
+fm help todo delete
+fm help todo import
+fm help todo export
+fm help auth set-app-password
 ```
 
 - All should print the same help text as the --help flag equivalents and exit 0
@@ -1996,6 +2116,8 @@ fm help identity list
 fm help mail
 fm help folder
 fm help cal
+fm help ev
+fm help task
 fm help contact
 ```
 
@@ -2008,15 +2130,20 @@ fm help nonexistent
 ```
 
 - Should error: "unknown command: nonexistent"
-- Exit code: 1
+- Exit code: 2
 
 ### 23.9 Schema command
 
 ```bash
 fm schema email send
+fm schema email create
+fm schema event create
+fm schema event update
+fm schema todo create
+fm schema todo update
 ```
 
-- Should print the same JSON schema as `fm email send --schema`
+- Each should print the same JSON schema as the equivalent `--schema` flag
 - Should NOT require authentication
 - Exit code: 0
 
@@ -2036,7 +2163,7 @@ fm schema nonexistent
 ```
 
 - Should error: "unknown command: nonexistent"
-- Exit code: 1
+- Exit code: 2
 
 ---
 
@@ -2111,3 +2238,1373 @@ fm email list --limit 1000 -q | wc -l
 ```
 
 - Should return up to 1000 email IDs
+
+---
+
+## 26. Calendar
+
+### 26.1 List calendars (table)
+
+```bash
+fm calendar list
+```
+
+- Should display a table with columns: NAME, DESCRIPTION
+- Should include at least one calendar (e.g., "Personal")
+- Exit code: 0
+
+### 26.2 List calendars (alias)
+
+```bash
+fm cal list
+```
+
+- Should produce identical output to `fm calendar list`
+
+### 26.3 List calendars (JSON)
+
+```bash
+fm calendar list -o json
+```
+
+- Should output valid JSON array
+- Verify: `fm calendar list -o json | jq length`
+
+### 26.4 List calendars (JSONL)
+
+```bash
+fm calendar list -o jsonl | head -3
+```
+
+- Each line should be a valid JSON object
+- Verify: `fm calendar list -o jsonl | jq -c '.name'`
+
+### 26.5 List calendars (plain, piped)
+
+```bash
+fm calendar list -o plain | head -5
+```
+
+- Tab-separated values, no header
+
+### 26.6 List calendars (quiet = paths)
+
+```bash
+fm calendar list -q
+```
+
+- One calendar path per line, nothing else
+
+### 26.7 List calendars (custom fields)
+
+```bash
+fm calendar list --fields "name,path,description"
+```
+
+- Should show all 3 specified columns
+
+### 26.8 List calendars (invalid field)
+
+```bash
+fm calendar list --fields "name,bogus"
+```
+
+- Should error with: unknown field "bogus" (available: ...)
+- Exit code: 1
+
+### 26.9 Create and delete calendar (dry-run)
+
+```bash
+fm calendar create "Test-Integration-Cal" --dry-run
+```
+
+- Should print a dry-run message about creating the calendar to stderr
+- Should NOT actually create the calendar
+- Should not require CalDAV auth or server access in dry-run mode
+- Exit code: 0
+
+### 26.10 Create calendar with unsafe name
+
+```bash
+fm calendar create "../Bad-Cal" --dry-run
+fm calendar create "Bad/Cal" --dry-run
+```
+
+- Should reject the name before any CalDAV request
+- Should error about unsafe or reserved path characters in the calendar name
+- Exit code: 1
+
+### 26.11 Create and delete calendar (real)
+
+```bash
+# Create
+fm calendar create "Test-Integration-Cal"
+
+# Verify it exists
+fm calendar list -o json | jq '.[] | select(.name == "Test-Integration-Cal")'
+
+# Delete (with force to skip prompt)
+fm calendar delete "Test-Integration-Cal" --force
+
+# Verify it's gone
+fm calendar list -o json | jq '.[] | select(.name == "Test-Integration-Cal")'
+```
+
+- Create should print a success message to stderr
+- Delete should print a success message to stderr
+
+### 26.12 Delete calendar (confirmation prompt, type "n")
+
+```bash
+fm calendar create "Test-Delete-Cal-Confirm"
+fm calendar delete "Test-Delete-Cal-Confirm"
+# Type "n" at the prompt
+```
+
+- Should prompt for confirmation before deleting
+- Typing "n" should cancel
+- Clean up: `fm calendar delete "Test-Delete-Cal-Confirm" --force`
+
+### 26.13 Delete calendar (non-interactive without --force)
+
+```bash
+fm calendar create "Test-Delete-Cal-NonTTY"
+echo "" | fm calendar delete "Test-Delete-Cal-NonTTY"
+# Should fail
+fm calendar delete "Test-Delete-Cal-NonTTY" --force  # clean up
+```
+
+- Should error about requiring `--force` in non-interactive mode
+
+### 26.14 Rename by name
+
+```bash
+fm calendar create "Test-Rename-Cal-Source"
+fm calendar rename "Test-Rename-Cal-Source" "Test-Rename-Cal-Target"
+fm calendar list -o json | jq '.[] | select(.name == "Test-Rename-Cal-Target")'
+fm calendar delete "Test-Rename-Cal-Target" --force
+```
+
+- Should rename the calendar
+- stderr should confirm the rename
+
+### 26.15 Rename (dry-run)
+
+```bash
+fm calendar rename "Personal" "New Calendar Name" --dry-run
+```
+
+- Should print a dry-run message to stderr
+- Should NOT rename anything
+
+### 26.16 Rename nonexistent
+
+```bash
+fm calendar rename "Nonexistent-Cal-XYZ" "New Name"
+```
+
+- Should error: calendar "Nonexistent-Cal-XYZ" not found
+- Exit code: 1
+
+---
+
+## 27. Event List
+
+### 27.1 Basic list (default: next 30 days)
+
+```bash
+fm event list
+```
+
+- Should show events in the default time range
+- Default fields: UID, SUMMARY, START, END, LOCATION
+- Exit code: 0
+
+### 27.2 List with alias
+
+```bash
+fm ev list
+```
+
+- Identical output to `fm event list`
+
+### 27.3 List with --calendar filter
+
+```bash
+fm event list --calendar "Personal"
+```
+
+- Should only show events from the "Personal" calendar
+
+### 27.4 List with --limit
+
+```bash
+fm event list --limit 3
+```
+
+- Should return at most 3 events
+
+### 27.5 List with --after / --before date range
+
+```bash
+fm event list --after "2025-01-01" --before "2025-12-31"
+fm event list --after "2025-06-01"
+fm event list --before "2025-06-01"
+```
+
+- Should filter by date range
+
+### 27.6 List (JSON)
+
+```bash
+fm event list -o json --limit 5
+```
+
+- Should output a valid JSON array
+- Verify: `fm event list -o json --limit 5 | jq 'length'`
+
+### 27.7 List (JSONL)
+
+```bash
+fm event list -o jsonl --limit 5
+```
+
+- Each line should be a valid JSON object
+- Verify: `fm event list -o jsonl --limit 5 | jq -c '.summary'`
+
+### 27.8 List (quiet = UIDs)
+
+```bash
+fm event list -q --limit 5
+```
+
+- One event UID per line, nothing else
+
+### 27.9 List (custom fields)
+
+```bash
+fm event list --fields "uid,summary,start,end,location,status,allDay,path" --limit 5
+```
+
+- Should show all specified fields
+
+### 27.10 List (table)
+
+```bash
+fm event list -o table --limit 5
+```
+
+- Should display aligned columns with header row
+
+### 27.11 List --ascending
+
+```bash
+fm event list --limit 3 --ascending --fields "uid,summary,start"
+fm event list --limit 3 --fields "uid,summary,start"
+```
+
+- Ascending should show oldest first
+- Default (descending) should show newest first
+
+### 27.12 List (empty result)
+
+```bash
+fm event list --after "2099-01-01" --before "2099-01-02"
+```
+
+- Should print "No events found" to stderr
+- Stdout should be empty
+- Exit code: 0
+
+### 27.13 List (bad date format)
+
+```bash
+fm event list --after "not-a-date"
+```
+
+- Should error about invalid date format
+- Exit code: 1
+
+### 27.14 List (bad calendar name)
+
+```bash
+fm event list --calendar "Nonexistent-Calendar-XYZ"
+```
+
+- Should error: calendar "Nonexistent-Calendar-XYZ" not found
+- Exit code: 1
+
+### 27.15 List without --no-header
+
+```bash
+fm event list --limit 3
+fm event list --limit 3 --no-header
+```
+
+- First command should show header row (UID, SUMMARY, START, etc.)
+- Second command should suppress the header row
+- Compare output to verify the header is removed
+
+---
+
+## 28. Event Show
+
+### 28.1 Show an event (text output)
+
+```bash
+# Get the first event UID
+ID=$(fm event list -q --limit 1)
+fm event show "$ID"
+```
+
+- Should display UID, Summary, Start, End, and other fields
+- Exit code: 0
+
+### 28.2 Show (JSON output)
+
+```bash
+ID=$(fm event list -q --limit 1)
+fm event show "$ID" -o json
+```
+
+- Should output valid JSON object
+- Verify: `fm event show "$ID" -o json | jq '.uid'`
+
+### 28.3 Show (JSONL output)
+
+```bash
+ID=$(fm event list -q --limit 1)
+fm event show "$ID" -o jsonl
+```
+
+- Should output a single JSON line
+
+### 28.4 Show (nonexistent UID)
+
+```bash
+fm event show "nonexistent-uid-xyz-12345"
+```
+
+- Should error: event nonexistent-uid-xyz-12345 not found
+- Exit code: 1
+
+### 28.5 Show with --calendar (narrowed search)
+
+```bash
+ID=$(fm event list -q --calendar "Personal" --limit 1)
+fm event show "$ID" --calendar "Personal"
+```
+
+- Should find the event searching only in the specified calendar
+
+### 28.6 Show with --fields
+
+```bash
+ID=$(fm event list -q --limit 1)
+fm event show "$ID" --fields "uid,summary,start,end,description"
+```
+
+- Should show only the specified fields
+
+### 28.7 Show all-day event
+
+```bash
+# Create a temporary all-day event to test
+fm event create --summary "All Day Test" --start "2025-06-15" --end "2025-06-16" --all-day
+ID=$(fm event list -q --after "2025-06-14" --before "2025-06-17" | head -1)
+fm event show "$ID"
+```
+
+- Start line should include "all day" indicator
+- Clean up: `fm event delete "$ID" --force`
+
+---
+
+## 29. Event Create
+
+### 29.1 Create event (dry-run)
+
+```bash
+fm event create \
+  --summary "Test Event" \
+  --start "2025-07-01T10:00:00" \
+  --end "2025-07-01T11:00:00" \
+  --dry-run
+```
+
+- Should print a dry-run message to stderr
+- Should NOT actually create the event
+- Should not require CalDAV auth or server access in dry-run mode
+- Exit code: 0
+
+### 29.2 Create event (real), then verify with show, then delete
+
+```bash
+fm event create \
+  --summary "Integration Test Event - $(date +%s)" \
+  --start "2025-07-01T10:00:00" \
+  --end "2025-07-01T11:00:00" \
+  --location "Conference Room A"
+
+# Get the UID from the output
+ID=$(fm event list -q --after "2025-06-30" --before "2025-07-02" | head -1)
+fm event show "$ID"
+
+# Clean up
+fm event delete "$ID" --force
+```
+
+- Create should output the event UID to stdout
+- Show should display the event details
+
+### 29.3 Create with --input-json
+
+```bash
+fm event create --input-json '{
+  "summary": "JSON Event",
+  "start": "2025-07-01T14:00:00",
+  "end": "2025-07-01T15:00:00",
+  "location": "Room B",
+  "description": "Created via --input-json"
+}' --dry-run
+```
+
+- Should show dry-run output
+- JSON `start`/`end` should accept the same formats as flag input: RFC3339, `YYYY-MM-DDThh:mm:ss`, `YYYY-MM-DD`
+- Exit code: 0
+
+### 29.4 Create with --input-json unknown key
+
+```bash
+fm event create --input-json '{
+  "summary": "JSON Event",
+  "start": "2025-07-01T14:00:00",
+  "end": "2025-07-01T15:00:00",
+  "bogus": true
+}' --dry-run
+```
+
+- Should error: `invalid --input-json`
+- Error should mention the unknown field
+- Exit code: 1
+
+### 29.5 Create --schema
+
+```bash
+fm event create --schema
+```
+
+- Should print JSON Schema to stdout
+- Should NOT require authentication
+- Schema should list `summary`, `start`, `end` as required
+- Verify: `fm event create --schema | jq '.required'`
+
+### 29.6 Schema via top-level command
+
+```bash
+fm schema event create
+```
+
+- Should print the same JSON schema as `fm event create --schema`
+- Exit code: 0
+
+### 29.7 Create with --calendar
+
+```bash
+fm event create \
+  --summary "Calendar-Specific Event" \
+  --start "2025-07-02T09:00:00" \
+  --end "2025-07-02T10:00:00" \
+  --calendar "Personal" \
+  --dry-run
+```
+
+- Should target the specified calendar
+
+### 29.8 Create all-day event
+
+```bash
+fm event create \
+  --summary "All Day Meeting" \
+  --start "2025-07-03" \
+  --end "2025-07-04" \
+  --all-day \
+  --dry-run
+```
+
+- Should accept YYYY-MM-DD format for all-day events
+- Exit code: 0
+
+### 29.9 Create with missing --summary
+
+```bash
+fm event create \
+  --start "2025-07-01T10:00:00" \
+  --end "2025-07-01T11:00:00"
+```
+
+- Should error: --summary is required
+- Exit code: 1
+
+### 29.10 Create with missing --start or --end
+
+```bash
+fm event create --summary "Missing Start"
+# Should error: --start is required
+
+fm event create --summary "Missing End" --start "2025-07-01T10:00:00"
+# Should error: --end is required
+```
+
+- Exit code: 1 for both
+
+### 29.11 Create with invalid date format
+
+```bash
+fm event create \
+  --summary "Bad Date" \
+  --start "not-a-date" \
+  --end "2025-07-01T11:00:00"
+```
+
+- Should error about invalid --start format
+- Exit code: 1
+
+### 29.12 Create with description from stdin
+
+```bash
+echo "Description from stdin" | fm event create \
+  --summary "Stdin Desc Test" \
+  --start "2025-07-01T10:00:00" \
+  --end "2025-07-01T11:00:00" \
+  --dry-run
+```
+
+- Should use "Description from stdin" as the event description
+- Exit code: 0
+
+---
+
+## 30. Event Update
+
+### 30.1 Update summary (dry-run)
+
+```bash
+# Create a temporary event
+ID=$(fm event create \
+  --summary "Update Test Original" \
+  --start "2025-08-01T10:00:00" \
+  --end "2025-08-01T11:00:00")
+
+fm event update "$ID" --summary "Update Test Modified" --dry-run
+```
+
+- Should print a dry-run message showing the intended change
+- Should NOT modify the event
+- Clean up: `fm event delete "$ID" --force`
+
+### 30.2 Update summary (real), verify with show
+
+```bash
+ID=$(fm event create \
+  --summary "Update Real Test" \
+  --start "2025-08-01T10:00:00" \
+  --end "2025-08-01T11:00:00")
+
+fm event update "$ID" --summary "Updated Summary"
+fm event show "$ID"
+```
+
+- Show should display "Updated Summary" as the summary
+- Clean up: `fm event delete "$ID" --force`
+
+### 30.3 Partial update (only location)
+
+```bash
+ID=$(fm event create \
+  --summary "Partial Update Test" \
+  --start "2025-08-02T10:00:00" \
+  --end "2025-08-02T11:00:00")
+
+fm event update "$ID" --location "New Location"
+fm event show "$ID" --fields "summary,location"
+```
+
+- Summary should remain "Partial Update Test"
+- Location should be "New Location"
+- Clean up: `fm event delete "$ID" --force`
+
+### 30.4 Update with --input-json
+
+```bash
+ID=$(fm event create \
+  --summary "JSON Update Test" \
+  --start "2025-08-03T10:00:00" \
+  --end "2025-08-03T11:00:00")
+
+fm event update "$ID" --input-json '{
+  "summary": "JSON Updated",
+  "location": "Updated Room"
+}' --dry-run
+```
+
+- Should show dry-run output
+- JSON `start`/`end` should accept the same formats as flag input when included
+- Clean up: `fm event delete "$ID" --force`
+
+### 30.5 Update with --input-json unknown key
+
+```bash
+ID=$(fm event create \
+  --summary "JSON Update Test" \
+  --start "2025-08-03T10:00:00" \
+  --end "2025-08-03T11:00:00")
+
+fm event update "$ID" --input-json '{
+  "summary": "JSON Updated",
+  "bogus": true
+}' --dry-run
+```
+
+- Should error: `invalid --input-json`
+- Error should mention the unknown field
+- Clean up: `fm event delete "$ID" --force`
+
+### 30.6 Update --schema
+
+```bash
+fm event update --schema
+```
+
+- Should print JSON Schema to stdout
+- Schema should have NO required fields (partial update)
+- Verify: `fm event update --schema | jq 'has("required")'` should be false
+
+### 30.7 Update nonexistent UID
+
+```bash
+fm event update "nonexistent-uid-xyz-12345" --summary "Nope"
+```
+
+- Should error about event not found
+- Exit code: 1
+
+---
+
+## 31. Event Delete
+
+### 31.1 Delete (dry-run)
+
+```bash
+ID=$(fm event create \
+  --summary "Delete Dry Run Test" \
+  --start "2025-09-01T10:00:00" \
+  --end "2025-09-01T11:00:00")
+
+fm event delete "$ID" --dry-run
+```
+
+- Should print a dry-run message to stderr
+- Should NOT delete the event
+- Clean up: `fm event delete "$ID" --force`
+
+### 31.2 Delete with --force
+
+```bash
+ID=$(fm event create \
+  --summary "Delete Force Test" \
+  --start "2025-09-01T10:00:00" \
+  --end "2025-09-01T11:00:00")
+
+fm event delete "$ID" --force
+```
+
+- Should delete the event without prompting
+- `fm event show "$ID"` should now fail with not found
+
+### 31.3 Delete (confirmation prompt, type "n")
+
+```bash
+ID=$(fm event create \
+  --summary "Delete Confirm Test" \
+  --start "2025-09-02T10:00:00" \
+  --end "2025-09-02T11:00:00")
+
+fm event delete "$ID"
+# Type "n" at the prompt
+```
+
+- Should prompt for confirmation
+- Typing "n" should cancel
+- Clean up: `fm event delete "$ID" --force`
+
+### 31.4 Delete (non-interactive without --force)
+
+```bash
+ID=$(fm event create \
+  --summary "Delete NonTTY Test" \
+  --start "2025-09-03T10:00:00" \
+  --end "2025-09-03T11:00:00")
+
+echo "" | fm event delete "$ID"
+# Should fail
+```
+
+- Should error about requiring `--force` in non-interactive mode
+- Clean up: `fm event delete "$ID" --force`
+
+### 31.5 Delete multiple UIDs
+
+```bash
+ID1=$(fm event create \
+  --summary "Delete Multi 1" \
+  --start "2025-09-04T10:00:00" \
+  --end "2025-09-04T11:00:00")
+
+ID2=$(fm event create \
+  --summary "Delete Multi 2" \
+  --start "2025-09-04T14:00:00" \
+  --end "2025-09-04T15:00:00")
+
+fm event delete "$ID1" "$ID2" --dry-run
+```
+
+- Should print a dry-run message for each UID
+- Clean up: `fm event delete "$ID1" "$ID2" --force`
+
+---
+
+## 32. Event Import and Export
+
+### 32.1 Export event to stdout
+
+```bash
+ID=$(fm event list -q --limit 1)
+fm event export "$ID"
+```
+
+- Should output iCalendar (.ics) content to stdout
+- Content should start with `BEGIN:VCALENDAR`
+- Exit code: 0
+
+### 32.2 Export to file
+
+```bash
+ID=$(fm event list -q --limit 1)
+fm event export "$ID" > /tmp/test-export.ics
+cat /tmp/test-export.ics
+rm /tmp/test-export.ics
+```
+
+- File should contain valid iCalendar data
+
+### 32.3 Export nonexistent UID
+
+```bash
+fm event export "nonexistent-uid-xyz-12345"
+```
+
+- Should error about event not found
+- Exit code: 1
+
+### 32.4 Import .ics file (dry-run)
+
+```bash
+cat > /tmp/test-import.ics << 'ICS'
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//Test//EN
+BEGIN:VEVENT
+UID:test-import-integration-12345
+DTSTART:20250701T100000
+DTEND:20250701T110000
+SUMMARY:Imported Event Test
+END:VEVENT
+END:VCALENDAR
+ICS
+fm event import /tmp/test-import.ics --dry-run
+rm /tmp/test-import.ics
+```
+
+- Should print a dry-run message to stderr
+- Should NOT import anything
+- Should parse the ICS locally and fail early if malformed, without requiring CalDAV auth
+- Exit code: 0
+
+### 32.5 Import .ics file (real), verify with show
+
+```bash
+cat > /tmp/test-import.ics << 'ICS'
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//Test//EN
+BEGIN:VEVENT
+UID:test-import-real-12345
+DTSTART:20250801T100000
+DTEND:20250801T110000
+SUMMARY:Real Imported Event
+END:VEVENT
+END:VCALENDAR
+ICS
+ID=$(fm event import /tmp/test-import.ics)
+echo "Imported: $ID"
+fm event show "$ID"
+rm /tmp/test-import.ics
+```
+
+- Should output the imported event UID
+- Show should display the event details
+- Clean up: `fm event delete "$ID" --force`
+
+### 32.6 Import with --calendar
+
+```bash
+cat > /tmp/test-import-cal.ics << 'ICS'
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//Test//EN
+BEGIN:VEVENT
+UID:test-import-cal-12345
+DTSTART:20250801T140000
+DTEND:20250801T150000
+SUMMARY:Calendar-Specific Import
+END:VEVENT
+END:VCALENDAR
+ICS
+fm event import /tmp/test-import-cal.ics --calendar "Personal" --dry-run
+rm /tmp/test-import-cal.ics
+```
+
+- Should target the specified calendar in dry-run output
+
+### 32.7 Import with path traversal
+
+```bash
+fm event import ../evil.ics
+```
+
+- Should error: invalid file path
+- Exit code: 1
+
+### 32.8 Round-trip: create → export → delete → import → show
+
+```bash
+# Create
+ID=$(fm event create \
+  --summary "Round Trip Test" \
+  --start "2025-10-01T10:00:00" \
+  --end "2025-10-01T11:00:00" \
+  --location "Room 42" \
+  --description "Testing round trip")
+
+# Export
+fm event export "$ID" > /tmp/round-trip.ics
+
+# Delete
+fm event delete "$ID" --force
+
+# Import
+NEW_ID=$(fm event import /tmp/round-trip.ics)
+
+# Show and verify fields match
+fm event show "$NEW_ID" --fields "summary,start,end,location,description"
+
+# Clean up
+fm event delete "$NEW_ID" --force
+rm /tmp/round-trip.ics
+```
+
+- Summary, start, end, location, description should match the original event
+
+---
+
+## 33. Event Description from Stdin
+
+### 33.1 Create event with stdin description
+
+```bash
+echo "Meeting agenda from stdin" | fm event create \
+  --summary "Stdin Description Test" \
+  --start "2025-07-10T10:00:00" \
+  --end "2025-07-10T11:00:00" \
+  --dry-run
+```
+
+- Should use "Meeting agenda from stdin" as the event description
+- Exit code: 0
+
+### 33.2 Stdin description NOT read when --description provided
+
+```bash
+echo "Should be ignored" | fm event create \
+  --summary "Explicit Desc Test" \
+  --start "2025-07-10T10:00:00" \
+  --end "2025-07-10T11:00:00" \
+  --description "Explicit description" \
+  --dry-run
+```
+
+- Should use "Explicit description", not "Should be ignored"
+
+### 33.3 Stdin description NOT read when --input-json provided
+
+```bash
+echo "Should be ignored" | fm event create --input-json '{
+  "summary": "JSON overrides stdin",
+  "start": "2025-07-10T10:00:00",
+  "end": "2025-07-10T11:00:00"
+}' --dry-run
+```
+
+- Should use the JSON input, not stdin
+
+---
+
+## 34. Calendar/Event Output Formats and Pipes
+
+### 34.1 Pipe calendar JSON to jq
+
+```bash
+fm calendar list -o json | jq '.[].name'
+```
+
+- Should produce clean jq output with calendar names
+
+### 34.2 Pipe event JSON to jq
+
+```bash
+fm event list -o json --limit 5 | jq '.[].summary'
+```
+
+- Should produce clean jq output with event summaries
+
+### 34.3 Pipe event JSONL to jq
+
+```bash
+fm event list -o jsonl --limit 5 | jq -c '{uid: .uid, summary: .summary}'
+```
+
+- Should produce one JSON object per line
+
+### 34.4 Pipe event quiet UIDs to while-read loop
+
+```bash
+fm event list -q --limit 3 | while read uid; do
+  echo "--- $uid ---"
+  ./fastmail event show "$uid" | head -5
+  echo
+done
+```
+
+- Should show details of each event
+
+### 34.5 Calendar list --no-header
+
+```bash
+fm calendar list --no-header
+```
+
+- Should output table rows without the NAME/DESCRIPTION header line
+- Compare with `fm calendar list` (which has the header)
+
+### 34.6 Event list --no-header
+
+```bash
+fm event list --limit 3 --no-header
+```
+
+- Should output event rows without the header line
+
+---
+
+## 35. Recurring Events
+
+These tests verify that recurring events display and round-trip correctly against a real CalDAV server. Since `event create` does not support a `--recurrence` flag, recurring events are created by importing .ics files with RRULE properties.
+
+### 35.1 Import recurring event, show it, verify recurrence line
+
+```bash
+cat > /tmp/test-recurring.ics << 'ICS'
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//Test//EN
+BEGIN:VEVENT
+UID:test-recurring-weekly-12345
+DTSTART:20250804T090000
+DTEND:20250804T093000
+SUMMARY:Weekly Standup Recurrence Test
+RRULE:FREQ=WEEKLY;COUNT=4
+END:VEVENT
+END:VCALENDAR
+ICS
+ID=$(fm event import /tmp/test-recurring.ics)
+rm /tmp/test-recurring.ics
+
+fm event show "$ID"
+```
+
+- Show output should include a "Recurrence:" line (e.g., `Recurrence: Every week`)
+- Exit code: 0
+- Clean up: `fm event delete "$ID" --force`
+
+### 35.2 Show recurring event (JSON), verify recurRule and recurring fields
+
+```bash
+cat > /tmp/test-recurring-json.ics << 'ICS'
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//Test//EN
+BEGIN:VEVENT
+UID:test-recurring-daily-12345
+DTSTART:20250801T100000
+DTEND:20250801T103000
+SUMMARY:Daily Recurrence JSON Test
+RRULE:FREQ=DAILY;COUNT=5
+END:VEVENT
+END:VCALENDAR
+ICS
+ID=$(fm event import /tmp/test-recurring-json.ics)
+rm /tmp/test-recurring-json.ics
+
+fm event show "$ID" -o json | jq '{recurRule: .recurRule, recurring: .recurring}'
+```
+
+- `recurRule` should be a string like `"FREQ=DAILY;COUNT=5"`
+- `recurring` should be `true`
+- Clean up: `fm event delete "$ID" --force`
+
+### 35.3 Export recurring event, verify RRULE in .ics output
+
+```bash
+cat > /tmp/test-recurring-export.ics << 'ICS'
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//Test//EN
+BEGIN:VEVENT
+UID:test-recurring-monthly-12345
+DTSTART:20250801T120000
+DTEND:20250801T130000
+SUMMARY:Monthly Recurrence Export Test
+RRULE:FREQ=MONTHLY;COUNT=3
+END:VEVENT
+END:VCALENDAR
+ICS
+ID=$(fm event import /tmp/test-recurring-export.ics)
+rm /tmp/test-recurring-export.ics
+
+fm event export "$ID" | grep "RRULE"
+```
+
+- Output should contain an `RRULE:FREQ=MONTHLY;COUNT=3` line (or equivalent)
+- Clean up: `fm event delete "$ID" --force`
+
+### 35.4 Round-trip: import recurring → export → delete → import → show (recurrence preserved)
+
+```bash
+# Import
+cat > /tmp/test-recurring-roundtrip.ics << 'ICS'
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//Test//EN
+BEGIN:VEVENT
+UID:test-recurring-roundtrip-12345
+DTSTART:20251006T140000
+DTEND:20251006T150000
+SUMMARY:Round Trip Recurrence Test
+LOCATION:Room 42
+RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=8
+END:VEVENT
+END:VCALENDAR
+ICS
+ID=$(fm event import /tmp/test-recurring-roundtrip.ics)
+rm /tmp/test-recurring-roundtrip.ics
+
+# Export
+fm event export "$ID" > /tmp/recurring-round-trip.ics
+
+# Verify RRULE is in export
+grep "RRULE" /tmp/recurring-round-trip.ics
+
+# Delete
+fm event delete "$ID" --force
+
+# Import from exported file
+NEW_ID=$(fm event import /tmp/recurring-round-trip.ics)
+
+# Show and verify recurrence survived
+fm event show "$NEW_ID" -o json | jq '{recurRule: .recurRule, recurring: .recurring}'
+
+# Clean up
+fm event delete "$NEW_ID" --force
+rm /tmp/recurring-round-trip.ics
+```
+
+- After re-import, JSON output should have `recurring: true` and `recurRule` containing `"FREQ=WEEKLY"`
+- Summary, start, end, location should match the original event
+
+---
+
+## 36. Todo
+
+These tests verify CalDAV VTODO support. Fastmail stores todos in CalDAV calendar collections; use `--calendar` to target a specific collection when needed. The canonical command is `todo`; `task` is an alias.
+
+### 36.1 List todos (default: active only)
+
+```bash
+fm todo list
+```
+
+- Should list active todos only
+- Completed and cancelled todos should be excluded by default
+- Empty results should leave stdout empty and print "No todos found" to stderr
+- Exit code: 0
+
+### 36.2 List todos with alias
+
+```bash
+fm task list
+```
+
+- Should behave the same as `fm todo list`
+- Exit code: 0
+
+### 36.3 List todos with --all
+
+```bash
+fm todo list --all
+```
+
+- Should include active, completed, and cancelled todos
+- Exit code: 0
+
+### 36.4 List todos with --status
+
+```bash
+fm todo list --status COMPLETED
+fm todo list --status NEEDS-ACTION
+```
+
+- Should filter by status
+- `--status COMPLETED` should include completed todos even though the default list is active-only
+- Exit code: 0
+
+### 36.5 List todos with due filters
+
+```bash
+fm todo list --due-before "2030-01-01"
+fm todo list --due-after "2025-01-01" --due-before "2030-01-01"
+```
+
+- Should include only todos with due dates in the requested range
+- Undated todos should not appear when a due filter is set
+- Exit code: 0
+
+### 36.6 List todos (JSON, JSONL, quiet, custom fields)
+
+```bash
+fm todo list -o json --fields "uid,summary,due,status,percentComplete" | jq .
+fm todo list -o jsonl --fields "uid,summary" | jq -c .
+fm todo list -q
+fm todo list --fields "summary,due,status"
+```
+
+- JSON should be a valid array
+- JSONL should be one object per line
+- Quiet output should print UIDs only
+- Custom fields should limit the output columns/properties
+
+### 36.7 Create todo (dry-run, no auth/server required)
+
+```bash
+fm todo create \
+  --summary "Integration Todo Dry Run" \
+  --due "2026-05-12" \
+  --description "Dry-run todo" \
+  --dry-run
+```
+
+- Should print a dry-run message to stderr
+- Should not require CalDAV auth or server access in dry-run mode
+- Exit code: 0
+
+### 36.8 Create todo (real), show, update, complete, delete
+
+```bash
+ID=$(fm todo create \
+  --summary "Integration Todo - $(date +%s)" \
+  --due "2026-05-12" \
+  --description "Created by manual integration test" \
+  --priority 3 \
+  --percent-complete 0)
+
+fm todo show "$ID"
+fm todo update "$ID" --summary "Integration Todo Updated" --percent-complete 40
+fm todo show "$ID" --fields "summary,percentComplete,status,due"
+fm todo complete "$ID"
+fm todo show "$ID" -o json | jq '{status: .status, percentComplete: .percentComplete, completed: .completed}'
+fm todo delete "$ID" --force
+```
+
+- Create should print the new todo UID to stdout
+- Update should preserve unspecified fields
+- Complete should set `status` to `COMPLETED`, `percentComplete` to `100`, and populate `completed`
+- Delete should remove the todo
+
+### 36.9 Create todo with --input-json
+
+```bash
+fm todo create --input-json '{
+  "summary": "JSON Todo",
+  "due": "2026-05-12",
+  "status": "NEEDS-ACTION",
+  "priority": 5,
+  "percentComplete": 0,
+  "categories": ["integration", "todo"]
+}' --dry-run
+```
+
+- Should show dry-run output
+- Unknown JSON keys should be rejected
+- Date strings should accept RFC3339, `YYYY-MM-DDTHH:MM:SS`, and `YYYY-MM-DD`
+
+### 36.10 Update todo with --input-json
+
+```bash
+fm todo update "todo-placeholder" --input-json '{
+  "summary": "Updated JSON Todo",
+  "percentComplete": 0
+}' --dry-run
+```
+
+- Should show dry-run output
+- `percentComplete: 0` should be accepted and represented as an explicit patch value
+- Unknown JSON keys should be rejected
+
+### 36.11 Todo schemas
+
+```bash
+fm todo create --schema
+fm todo update --schema
+fm schema todo create
+fm schema task update
+```
+
+- Each should print JSON schema without requiring authentication
+- Top-level `schema` should work through both canonical command and alias
+
+### 36.12 Complete todo (dry-run)
+
+```bash
+fm todo complete "todo-placeholder" --dry-run
+```
+
+- Should print "Would complete todo todo-placeholder" to stderr
+- Should not require CalDAV auth or server access in dry-run mode
+
+### 36.13 Delete todo (confirmation prompt, type "n")
+
+```bash
+ID=$(fm todo create --summary "Delete Prompt Todo")
+fm todo delete "$ID"
+# Type: n
+fm todo show "$ID"
+fm todo delete "$ID" --force
+```
+
+- First delete should ask for confirmation and cancel
+- Todo should still exist after cancellation
+- Force delete should remove it
+
+### 36.14 Delete todo (non-interactive without --force)
+
+```bash
+ID=$(fm todo create --summary "Noninteractive Delete Todo")
+printf '' | fm todo delete "$ID"
+fm todo delete "$ID" --force
+```
+
+- Non-interactive delete without `--force` should fail
+- Error should tell the user to use `--force`
+
+### 36.15 Import VTODO .ics (dry-run)
+
+```bash
+cat > /tmp/test-todo-import.ics << 'ICS'
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//Test//EN
+BEGIN:VTODO
+UID:test-todo-import-12345
+DTSTAMP:20260506T120000Z
+SUMMARY:Imported Todo Test
+DUE;VALUE=DATE:20260512
+STATUS:NEEDS-ACTION
+END:VTODO
+END:VCALENDAR
+ICS
+fm todo import /tmp/test-todo-import.ics --dry-run
+rm /tmp/test-todo-import.ics
+```
+
+- Should print a dry-run message to stderr
+- Should parse the ICS locally and fail early if malformed, without requiring CalDAV auth
+- Should not import anything
+
+### 36.16 Import/export VTODO round-trip
+
+```bash
+cat > /tmp/test-todo-real.ics << 'ICS'
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//Test//EN
+BEGIN:VTODO
+UID:test-todo-real-12345
+DTSTAMP:20260506T120000Z
+SUMMARY:Real Imported Todo
+DUE;VALUE=DATE:20260512
+STATUS:NEEDS-ACTION
+PERCENT-COMPLETE:0
+END:VTODO
+END:VCALENDAR
+ICS
+
+ID=$(fm todo import /tmp/test-todo-real.ics)
+fm todo show "$ID"
+fm todo export "$ID" > /tmp/test-todo-export.ics
+grep "BEGIN:VTODO" /tmp/test-todo-export.ics
+fm todo delete "$ID" --force
+rm /tmp/test-todo-real.ics /tmp/test-todo-export.ics
+```
+
+- Import should output the todo UID
+- Show should display the imported todo
+- Export should contain `BEGIN:VTODO`
+- Cleanup should delete the imported todo
+
+### 36.17 Import rejects non-VTODO .ics
+
+```bash
+cat > /tmp/test-todo-bad.ics << 'ICS'
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:not-a-todo
+SUMMARY:Not A Todo
+END:VEVENT
+END:VCALENDAR
+ICS
+fm todo import /tmp/test-todo-bad.ics --dry-run
+rm /tmp/test-todo-bad.ics
+```
+
+- Should fail with an error mentioning no VTODO found
+- Exit code: 1
+
+### 36.18 Import with path traversal
+
+```bash
+fm todo import ../evil.ics
+```
+
+- Should error: invalid file path
+- Exit code: 1

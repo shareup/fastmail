@@ -382,6 +382,42 @@ func TestRunEmailShow_HTMLBody_JSONLDoesNotEscapeHTMLCharacters(t *testing.T) {
 	}
 }
 
+func TestRunEmailShow_FieldsText(t *testing.T) {
+	email := makeTestEmail()
+	mock := &mockClient{email: email}
+
+	var out, stderr bytes.Buffer
+	opts := emailShowOptions{
+		format: FormatPlain,
+		fields: []string{"id", "subject", "from"},
+	}
+	err := runEmailShow(mock, &out, &stderr, "e1", opts)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	output := out.String()
+	if !strings.Contains(output, "id: e1") {
+		t.Errorf("output should contain 'id: e1', got: %q", output)
+	}
+	if !strings.Contains(output, "subject: Test Subject") {
+		t.Errorf("output should contain 'subject: Test Subject', got: %q", output)
+	}
+	if !strings.Contains(output, "from: Alice <alice@example.com>") {
+		t.Errorf("output should contain 'from: Alice <alice@example.com>', got: %q", output)
+	}
+	// Should NOT contain fields not requested
+	if strings.Contains(output, "To:") || strings.Contains(output, "to:") {
+		t.Errorf("output should NOT contain 'to' when not requested, got: %q", output)
+	}
+	if strings.Contains(output, "Date:") || strings.Contains(output, "receivedAt:") {
+		t.Errorf("output should NOT contain date when not requested, got: %q", output)
+	}
+	if strings.Contains(output, "Hello, this is the email body") {
+		t.Errorf("output should NOT contain body when fields are specified, got: %q", output)
+	}
+}
+
 func TestRunEmailShow_InlineImage(t *testing.T) {
 	email := &jmap.Email{
 		ID:         "e1",

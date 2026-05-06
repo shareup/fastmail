@@ -90,11 +90,24 @@ func runEmailShow(client JMAPClient, out, stderr io.Writer, id string, opts emai
 	case FormatJSONL:
 		return writeEmailShowJSONL(out, email, opts.fields)
 	default:
-		return writeEmailShowText(out, stderr, email)
+		return writeEmailShowText(out, stderr, email, opts.fields)
 	}
 }
 
-func writeEmailShowText(out, stderr io.Writer, email *jmap.Email) error {
+func writeEmailShowText(out, stderr io.Writer, email *jmap.Email, fields []string) error {
+	if fields != nil {
+		for _, f := range fields {
+			v := emailFieldValue(*email, f)
+			switch val := v.(type) {
+			case []string:
+				fmt.Fprintf(out, "%s: %s\n", f, strings.Join(val, ", "))
+			default:
+				fmt.Fprintf(out, "%s: %v\n", f, v)
+			}
+		}
+		return nil
+	}
+
 	// Headers
 	fmt.Fprintf(out, "From: %s\n", formatAddresses(email.From))
 	fmt.Fprintf(out, "To: %s\n", formatAddresses(email.To))
@@ -206,6 +219,6 @@ func getEmailBody(email *jmap.Email) string {
 func init() {
 	emailShowCmd.Flags().Bool("raw", false, "output raw JMAP JSON")
 	emailShowCmd.Flags().Bool("html", false, "output HTML body instead of text")
-	emailShowCmd.Flags().StringP("fields", "f", "", "comma-separated list of fields")
+	emailShowCmd.Flags().StringP("fields", "f", "", "comma-separated list of fields (available: "+strings.Join(emailListFields, ", ")+")")
 	emailCmd.AddCommand(emailShowCmd)
 }

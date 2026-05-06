@@ -16,8 +16,9 @@ type Config struct {
 
 // Account represents a single Fastmail account's credentials.
 type Account struct {
-	Token    string `toml:"token"`
-	Username string `toml:"username"`
+	Token       string `toml:"token"`
+	Username    string `toml:"username"`
+	AppPassword string `toml:"app_password,omitempty"`
 }
 
 // DefaultConfigDir returns the default config directory (~/.fastmail).
@@ -142,12 +143,16 @@ func (c *Config) GetAccount(name string) (*Account, string, error) {
 		return nil, "", fmt.Errorf("no account specified and no default account configured")
 	}
 
-	acct, ok := c.Accounts[name]
-	if !ok {
-		return nil, "", fmt.Errorf("account %q not found", name)
+	if acct, ok := c.Accounts[name]; ok {
+		return acct, name, nil
 	}
-
-	return acct, name, nil
+	// Fall back: resolve by username
+	for key, acct := range c.Accounts {
+		if acct.Username == name {
+			return acct, key, nil
+		}
+	}
+	return nil, "", fmt.Errorf("account %q not found", name)
 }
 
 // SetAccount stores an account in the config. If it's the first account,
@@ -156,6 +161,16 @@ func (c *Config) SetAccount(name string, acct *Account) {
 	if c.Accounts == nil {
 		c.Accounts = make(map[string]*Account)
 	}
+	// Remove any existing account with the same username under a different key
+	for existingName, existingAcct := range c.Accounts {
+		if existingName != name && existingAcct.Username == acct.Username {
+			delete(c.Accounts, existingName)
+			if c.Default == existingName {
+				c.Default = name
+			}
+			break
+		}
+	}
 	c.Accounts[name] = acct
 	if c.Default == "" || len(c.Accounts) == 1 {
 		c.Default = name
@@ -163,12 +178,20 @@ func (c *Config) SetAccount(name string, acct *Account) {
 }
 
 // SetDefault sets the default account. Returns an error if the account doesn't exist.
+// If name doesn't match an account key directly, falls back to matching by username.
 func (c *Config) SetDefault(name string) error {
-	if _, ok := c.Accounts[name]; !ok {
-		return fmt.Errorf("account %q not found", name)
+	if _, ok := c.Accounts[name]; ok {
+		c.Default = name
+		return nil
 	}
-	c.Default = name
-	return nil
+	// Fall back: resolve by username
+	for key, acct := range c.Accounts {
+		if acct.Username == name {
+			c.Default = key
+			return nil
+		}
+	}
+	return fmt.Errorf("account %q not found", name)
 }
 
 // RemoveAccount removes an account from the config.
@@ -187,6 +210,56 @@ func (c *Config) RemoveAccount(name string) error {
 		}
 	}
 	return nil
+}
+
+// ResolveCalDAVCredentials returns the app password and username for CalDAV,
+// applying the precedence: flags > env vars > config file.
+func ResolveCalDAVCredentials(flagAppPassword, flagUsername, flagAccount string) (appPassword, username, accountName string, warnings []string, err error) {
+	appPassword = flagAppPassword
+	username = flagUsername
+
+	if appPassword == "" {
+		appPassword = os.Getenv("FASTMAIL_APP_PASSWORD")
+	}
+	if username == "" {
+		username = os.Getenv("FASTMAIL_USERNAME")
+	}
+
+	if appPassword == "" || username == "" || flagAccount != "" {
+		cfg, loadWarnings, loadErr := LoadConfigWithWarnings()
+		warnings = append(warnings, loadWarnings...)
+		if loadErr != nil {
+			if appPassword == "" {
+				err = fmt.Errorf("failed to load config: %w", loadErr)
+				return
+			}
+		} else {
+			acct, name, acctErr := cfg.GetAccount(flagAccount)
+			if acctErr == nil {
+				accountName = name
+				if appPassword == "" {
+					appPassword = acct.AppPassword
+				}
+				if username == "" {
+					username = acct.Username
+				}
+			} else if appPassword == "" {
+				err = acctErr
+				return
+			}
+		}
+	}
+
+	if appPassword == "" {
+		err = fmt.Errorf("no app password configured\nHint: run 'fastmail auth set-app-password' or set FASTMAIL_APP_PASSWORD\nGenerate an app password at https://app.fastmail.com/settings/security/devicekeys")
+		return
+	}
+	if username == "" {
+		err = fmt.Errorf("no username configured\nHint: run 'fastmail auth login' to configure an account")
+		return
+	}
+
+	return
 }
 
 // ResolveCredentials returns the token and username to use, applying

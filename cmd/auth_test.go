@@ -87,7 +87,8 @@ func TestRunAuthStatus_NoAccounts(t *testing.T) {
 }
 
 func TestRunAuthStatus_ShowsAllAccounts(t *testing.T) {
-	var stdout bytes.Buffer
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
 
 	cfg := &auth.Config{
 		Default: "me@fastmail.com",
@@ -96,13 +97,14 @@ func TestRunAuthStatus_ShowsAllAccounts(t *testing.T) {
 			"me@company.com":  {Token: "fmu1-yyy", Username: "me@company.com"},
 		},
 	}
+	if err := auth.SaveConfig(cfg); err != nil {
+		t.Fatalf("failed to save config: %v", err)
+	}
 
-	for name := range cfg.Accounts {
-		marker := " "
-		if name == cfg.Default {
-			marker = "*"
-		}
-		stdout.WriteString(marker + " " + name + "\n")
+	var stdout, stderr bytes.Buffer
+	err := runAuthStatus(&stdout, &stderr)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
 
 	output := stdout.String()
@@ -111,6 +113,36 @@ func TestRunAuthStatus_ShowsAllAccounts(t *testing.T) {
 	}
 	if !strings.Contains(output, "me@company.com") {
 		t.Errorf("expected me@company.com, got: %q", output)
+	}
+	// When account name matches username, no "(account: ...)" suffix
+	if strings.Contains(output, "(account:") {
+		t.Errorf("should not show account name when it matches username, got: %q", output)
+	}
+}
+
+func TestRunAuthStatus_ShowsAccountName(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+
+	cfg := &auth.Config{
+		Default: "personal",
+		Accounts: map[string]*auth.Account{
+			"personal": {Token: "fmu1-xxx", Username: "me@fastmail.com"},
+		},
+	}
+	if err := auth.SaveConfig(cfg); err != nil {
+		t.Fatalf("failed to save config: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	err := runAuthStatus(&stdout, &stderr)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	output := stdout.String()
+	if !strings.Contains(output, "me@fastmail.com (account: personal)") {
+		t.Errorf("expected 'me@fastmail.com (account: personal)', got: %q", output)
 	}
 }
 
@@ -338,5 +370,327 @@ func TestRunAuthDefault_ShowRuntime(t *testing.T) {
 	}
 	if strings.TrimSpace(stdout.String()) != "me@fastmail.com" {
 		t.Errorf("stdout = %q, want default account", stdout.String())
+	}
+}
+
+func TestRunAuthDefault_ShowWithAlias(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	cfg := &auth.Config{
+		Default: "personal",
+		Accounts: map[string]*auth.Account{
+			"personal": {Token: "tok", Username: "me@fastmail.com"},
+		},
+	}
+	if err := auth.SaveConfig(cfg); err != nil {
+		t.Fatalf("failed to save config: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	err := runAuthDefault(&stdout, &stderr, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if stdout.String() != "me@fastmail.com (account: personal)\n" {
+		t.Errorf("stdout = %q, want %q", stdout.String(), "me@fastmail.com (account: personal)\n")
+	}
+}
+
+func TestRunAuthDefault_ShowWithoutAlias(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	cfg := &auth.Config{
+		Default: "me@fastmail.com",
+		Accounts: map[string]*auth.Account{
+			"me@fastmail.com": {Token: "tok", Username: "me@fastmail.com"},
+		},
+	}
+	if err := auth.SaveConfig(cfg); err != nil {
+		t.Fatalf("failed to save config: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	err := runAuthDefault(&stdout, &stderr, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if stdout.String() != "me@fastmail.com\n" {
+		t.Errorf("stdout = %q, want %q", stdout.String(), "me@fastmail.com\n")
+	}
+}
+
+func TestRunAuthDefault_SetByUsername(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	cfg := &auth.Config{
+		Default: "other",
+		Accounts: map[string]*auth.Account{
+			"personal": {Token: "tok1", Username: "me@fastmail.com"},
+			"other":    {Token: "tok2", Username: "other@fastmail.com"},
+		},
+	}
+	if err := auth.SaveConfig(cfg); err != nil {
+		t.Fatalf("failed to save config: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	err := runAuthDefault(&stdout, &stderr, "me@fastmail.com")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	loaded, err := auth.LoadConfig()
+	if err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+	if loaded.Default != "personal" {
+		t.Errorf("default = %q, want %q", loaded.Default, "personal")
+	}
+	if !strings.Contains(stderr.String(), "me@fastmail.com") {
+		t.Errorf("stderr should mention username, got %q", stderr.String())
+	}
+}
+
+func TestRunAuthLogout_ByUsername(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+
+	cfg := &auth.Config{
+		Default: "personal",
+		Accounts: map[string]*auth.Account{
+			"personal": {Token: "fmu1-xxx", Username: "me@fastmail.com"},
+		},
+	}
+	if err := auth.SaveConfig(cfg); err != nil {
+		t.Fatalf("failed to save config: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	err := runAuthLogout(&stdout, &stderr, "me@fastmail.com")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	loaded, err := auth.LoadConfig()
+	if err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+	if len(loaded.Accounts) != 0 {
+		t.Errorf("expected 0 accounts, got %d", len(loaded.Accounts))
+	}
+	if !strings.Contains(stderr.String(), "me@fastmail.com") {
+		t.Errorf("stderr should mention username, got %q", stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "personal") {
+		t.Errorf("stderr should mention account key, got %q", stderr.String())
+	}
+}
+
+func TestRunAuthSetAppPassword_ByUsername(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+
+	cfg := &auth.Config{
+		Default: "personal",
+		Accounts: map[string]*auth.Account{
+			"personal": {Token: "fmu1-xxx", Username: "me@fastmail.com"},
+		},
+	}
+	if err := auth.SaveConfig(cfg); err != nil {
+		t.Fatalf("failed to save config: %v", err)
+	}
+
+	stdin := bytes.NewBufferString("xxxx yyyy zzzz wwww\n")
+	var stdout, stderr bytes.Buffer
+
+	err := runAuthSetAppPassword(stdin, &stdout, &stderr, "me@fastmail.com", neverInteractive)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	loaded, err := auth.LoadConfig()
+	if err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+	acct, _, err := loaded.GetAccount("personal")
+	if err != nil {
+		t.Fatalf("expected account: %v", err)
+	}
+	if acct.AppPassword != "xxxx yyyy zzzz wwww" {
+		t.Errorf("app_password = %q, want %q", acct.AppPassword, "xxxx yyyy zzzz wwww")
+	}
+	if !strings.Contains(stderr.String(), "personal") {
+		t.Errorf("stderr should mention resolved account key, got %q", stderr.String())
+	}
+}
+
+func TestRunAuthLogin_NonInteractiveWithAppPassword(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+
+	stdin := bytes.NewBufferString("me@fastmail.com\nfmu1-test-token\nxxxx xxxx xxxx xxxx\n")
+	var stdout, stderr bytes.Buffer
+
+	err := runAuthLogin(stdin, &stdout, &stderr, "", neverInteractive)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	cfg, err := auth.LoadConfig()
+	if err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+	acct, _, err := cfg.GetAccount("me@fastmail.com")
+	if err != nil {
+		t.Fatalf("expected saved account: %v", err)
+	}
+	if acct.Token != "fmu1-test-token" {
+		t.Errorf("token = %q, want %q", acct.Token, "fmu1-test-token")
+	}
+	if acct.AppPassword != "xxxx xxxx xxxx xxxx" {
+		t.Errorf("app_password = %q, want %q", acct.AppPassword, "xxxx xxxx xxxx xxxx")
+	}
+}
+
+func TestRunAuthLogin_NonInteractiveWithoutAppPassword(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+
+	// Only 2 lines — no app password
+	stdin := bytes.NewBufferString("me@fastmail.com\nfmu1-test-token\n")
+	var stdout, stderr bytes.Buffer
+
+	err := runAuthLogin(stdin, &stdout, &stderr, "", neverInteractive)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	cfg, err := auth.LoadConfig()
+	if err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+	acct, _, err := cfg.GetAccount("me@fastmail.com")
+	if err != nil {
+		t.Fatalf("expected saved account: %v", err)
+	}
+	if acct.Token != "fmu1-test-token" {
+		t.Errorf("token = %q, want %q", acct.Token, "fmu1-test-token")
+	}
+	if acct.AppPassword != "" {
+		t.Errorf("app_password = %q, want empty", acct.AppPassword)
+	}
+}
+
+func TestRunAuthSetAppPassword_Success(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+
+	// Pre-configure an account
+	cfg := &auth.Config{
+		Default: "me@fastmail.com",
+		Accounts: map[string]*auth.Account{
+			"me@fastmail.com": {Token: "fmu1-xxx", Username: "me@fastmail.com"},
+		},
+	}
+	if err := auth.SaveConfig(cfg); err != nil {
+		t.Fatalf("failed to save config: %v", err)
+	}
+
+	stdin := bytes.NewBufferString("xxxx yyyy zzzz wwww\n")
+	var stdout, stderr bytes.Buffer
+
+	err := runAuthSetAppPassword(stdin, &stdout, &stderr, "", neverInteractive)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	loaded, err := auth.LoadConfig()
+	if err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+	acct, _, err := loaded.GetAccount("me@fastmail.com")
+	if err != nil {
+		t.Fatalf("expected account: %v", err)
+	}
+	if acct.AppPassword != "xxxx yyyy zzzz wwww" {
+		t.Errorf("app_password = %q, want %q", acct.AppPassword, "xxxx yyyy zzzz wwww")
+	}
+	if !strings.Contains(stderr.String(), "App password set") {
+		t.Errorf("stderr should contain success message, got %q", stderr.String())
+	}
+}
+
+func TestRunAuthSetAppPassword_NoAccount(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+
+	stdin := bytes.NewBufferString("password\n")
+	var stdout, stderr bytes.Buffer
+
+	err := runAuthSetAppPassword(stdin, &stdout, &stderr, "", neverInteractive)
+	if err == nil {
+		t.Fatal("expected error for no configured account")
+	}
+	if !strings.Contains(err.Error(), "no account") {
+		t.Errorf("error should mention no account, got: %v", err)
+	}
+}
+
+func TestRunAuthLogin_AccountFlagDeduplicatesExisting(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+
+	// Pre-populate config with account keyed by email
+	cfg := &auth.Config{Accounts: map[string]*auth.Account{}}
+	cfg.SetAccount("me@fastmail.com", &auth.Account{Token: "fmu1-old", Username: "me@fastmail.com"})
+
+	if err := auth.SaveConfig(cfg); err != nil {
+		t.Fatalf("failed to save config: %v", err)
+	}
+
+	// Now set the same username under a new key (simulates --account personal)
+	cfg.SetAccount("personal", &auth.Account{Token: "fmu1-new", Username: "me@fastmail.com"})
+
+	if len(cfg.Accounts) != 1 {
+		t.Fatalf("expected 1 account, got %d", len(cfg.Accounts))
+	}
+	if _, ok := cfg.Accounts["personal"]; !ok {
+		t.Error("expected account keyed as 'personal'")
+	}
+	if _, ok := cfg.Accounts["me@fastmail.com"]; ok {
+		t.Error("old key 'me@fastmail.com' should have been removed")
+	}
+	if cfg.Default != "personal" {
+		t.Errorf("default = %q, want %q", cfg.Default, "personal")
+	}
+}
+
+func TestRunAuthStatus_ShowsCalDAVStatus(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+
+	cfg := &auth.Config{
+		Default: "user1@fastmail.com",
+		Accounts: map[string]*auth.Account{
+			"user1@fastmail.com": {Token: "tok1", Username: "user1@fastmail.com", AppPassword: "xxxx"},
+			"user2@fastmail.com": {Token: "tok2", Username: "user2@fastmail.com"},
+		},
+	}
+	if err := auth.SaveConfig(cfg); err != nil {
+		t.Fatalf("failed to save config: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	err := runAuthStatus(&stdout, &stderr)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	output := stdout.String()
+	if !strings.Contains(output, "CalDAV: configured") {
+		t.Errorf("expected 'CalDAV: configured' for user1, got: %q", output)
+	}
+	if !strings.Contains(output, "CalDAV: not configured") {
+		t.Errorf("expected 'CalDAV: not configured' for user2, got: %q", output)
 	}
 }

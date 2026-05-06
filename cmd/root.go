@@ -7,21 +7,22 @@ import (
 )
 
 var (
-	verbose      bool
-	noHeader     bool
-	account      string
-	tokenFlag    string
-	usernameFlag string
+	verbose         bool
+	noHeader        bool
+	account         string
+	tokenFlag       string
+	usernameFlag    string
+	appPasswordFlag string
 )
 
 // rootCmd represents the base command when called without any subcommands.
 var rootCmd = &cobra.Command{
 	Use:   "fastmail",
-	Short: "A CLI for accessing Fastmail email, calendar, and contacts",
+	Short: "A CLI for accessing Fastmail email, calendar, todos, and contacts",
 	Long: `fastmail is a command-line interface for accessing Fastmail email,
-calendar, and contacts via the JMAP protocol.
+calendar, todos, and contacts via JMAP and CalDAV.
 
-It allows you to read and manage your email, calendar events, and contacts—all
+It allows you to read and manage your email, calendar events, todos, and contacts—all
 from the terminal. Designed for both humans and AI agents.`,
 	SilenceErrors: true,
 }
@@ -46,6 +47,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&account, "account", "", "account name to use (default: default account)")
 	rootCmd.PersistentFlags().StringVar(&tokenFlag, "token", "", "API token (overrides config file)")
 	rootCmd.PersistentFlags().StringVar(&usernameFlag, "username", "", "username (overrides config file)")
+	rootCmd.PersistentFlags().StringVar(&appPasswordFlag, "app-password", "", "app password for CalDAV (overrides config file)")
 }
 
 // Verbose returns whether verbose mode is enabled.

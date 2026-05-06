@@ -56,6 +56,18 @@ func TestRootCommand(t *testing.T) {
 			wantErr:    false,
 		},
 		{
+			name:       "todo --help succeeds",
+			args:       []string{"todo", "--help"},
+			wantOutput: "todo",
+			wantErr:    false,
+		},
+		{
+			name:       "task alias --help succeeds",
+			args:       []string{"task", "--help"},
+			wantOutput: "todo",
+			wantErr:    false,
+		},
+		{
 			name:       "contacts --help succeeds",
 			args:       []string{"contacts", "--help"},
 			wantOutput: "contacts",

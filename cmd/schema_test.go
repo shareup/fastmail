@@ -27,6 +27,24 @@ func TestSchemaCommand_EmailSend(t *testing.T) {
 	}
 }
 
+func TestSchemaCommand_TodoCreateAlias(t *testing.T) {
+	root := NewRootCmd()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"schema", "task", "create"})
+
+	err := root.Execute()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	output := out.String()
+	if !strings.Contains(output, `"summary"`) || !strings.Contains(output, `"percentComplete"`) {
+		t.Errorf("expected todo schema output, got: %q", output)
+	}
+}
+
 func TestSchemaCommand_NoSchemaFlag(t *testing.T) {
 	root := NewRootCmd()
 	var out bytes.Buffer
