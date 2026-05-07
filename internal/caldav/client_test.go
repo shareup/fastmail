@@ -17,7 +17,7 @@ func TestDiscoverEndpoint_FollowsRedirect(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	endpoint, err := discoverEndpoint(srv.URL+"/", "user", "pass")
+	endpoint, err := discoverEndpoint(srv.URL+"/", "caldav", "user", "pass")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestDiscoverEndpoint_DirectSuccess(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	endpoint, err := discoverEndpoint(srv.URL+"/", "user", "pass")
+	endpoint, err := discoverEndpoint(srv.URL+"/", "caldav", "user", "pass")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -55,7 +55,7 @@ func TestDiscoverEndpoint_Error(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := discoverEndpoint(srv.URL+"/", "user", "pass")
+	_, err := discoverEndpoint(srv.URL+"/", "caldav", "user", "pass")
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -70,7 +70,7 @@ func TestDiscoverEndpoint_SetsBasicAuth(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := discoverEndpoint(srv.URL+"/", "alice", "secret")
+	_, err := discoverEndpoint(srv.URL+"/", "caldav", "alice", "secret")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

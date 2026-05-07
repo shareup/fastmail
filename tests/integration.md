@@ -3608,3 +3608,252 @@ fm todo import ../evil.ics
 
 - Should error: invalid file path
 - Exit code: 1
+
+---
+
+## 37. Contacts
+
+These tests verify CardDAV vCard contact support. The canonical command is `contacts`; `contact` is an alias. Use `--address-book` to target a specific address book when needed.
+
+### 37.1 List contacts
+
+```bash
+fm contacts list
+```
+
+- Should list contacts from address books
+- Empty address books should leave stdout empty and print "No contacts found" to stderr
+- Exit code: 0
+
+### 37.2 List contacts with alias
+
+```bash
+fm contact list
+```
+
+- Should behave the same as `fm contacts list`
+- Exit code: 0
+
+### 37.3 List contacts (JSON, JSONL, quiet, custom fields)
+
+```bash
+fm contacts list -o json --fields "id,fullName,emails,phones" | jq .
+fm contacts list -o jsonl --fields "id,fullName" | jq -c .
+fm contacts list -q
+fm contacts list --fields "fullName,emails"
+```
+
+- JSON should be a valid array
+- JSONL should be one object per line
+- Quiet output should print contact IDs only
+- Custom fields should limit the output columns/properties
+
+### 37.4 Show contact
+
+```bash
+fm contacts show contact-alice
+fm contacts show contact-alice -o json
+fm contacts show contact-alice --fields "id,fullName,emails"
+```
+
+- Should accept a stable contact ID or path
+- JSON output should include full contact details
+- Custom fields should limit output
+
+### 37.5 Contact with multiple emails and phones
+
+```bash
+fm contacts show contact-multi -o json | jq '{emails, phones}'
+```
+
+- Should preserve multiple email addresses and phone numbers
+- Exit code: 0
+
+### 37.6 Create contact (dry-run, no auth/server required)
+
+```bash
+fm contacts create \
+  --given-name Alice \
+  --family-name Example \
+  --email alice@example.test \
+  --dry-run
+```
+
+- Should print a dry-run message to stderr
+- Should not require CardDAV auth or server access in dry-run mode
+- Exit code: 0
+
+### 37.7 Create contact (real), show, update, delete
+
+```bash
+ID=$(fm contacts create \
+  --given-name Alice \
+  --family-name Example \
+  --email alice@example.test \
+  --phone "+1-555-0201")
+
+fm contacts show "$ID"
+fm contacts update "$ID" --given-name Alicia
+fm contacts show "$ID" --fields "givenName,familyName,emails"
+fm contacts delete "$ID" --force
+```
+
+- Create should print the new contact ID to stdout
+- Update should preserve unspecified fields
+- Delete should remove the contact
+
+### 37.8 Create contact with --input-json
+
+```bash
+fm contacts create --input-json '{
+  "givenName": "JSON",
+  "familyName": "Contact",
+  "emails": ["json@example.test"],
+  "phones": ["+1-555-0202"]
+}' --dry-run
+```
+
+- Should show dry-run output
+- Unknown JSON keys should be rejected
+
+### 37.9 Update contact with --input-json
+
+```bash
+fm contacts update "contact-placeholder" --input-json '{
+  "givenName": "Updated JSON",
+  "emails": []
+}' --dry-run
+```
+
+- Should show dry-run output
+- Empty arrays should be accepted as explicit replacements
+- Unknown JSON keys should be rejected
+
+### 37.10 Contact schemas
+
+```bash
+fm contacts create --schema
+fm contacts update --schema
+fm schema contacts create
+fm schema contact update
+```
+
+- Each should print JSON schema without requiring authentication
+- Top-level `schema` should work through both canonical command and alias
+
+### 37.11 Import vCard (dry-run)
+
+```bash
+cat > /tmp/test-contact-import.vcf << 'VCF'
+BEGIN:VCARD
+VERSION:4.0
+UID:test-contact-import-12345
+FN:Imported Contact
+N:Contact;Imported;;;
+EMAIL:imported@example.test
+END:VCARD
+VCF
+fm contacts import /tmp/test-contact-import.vcf --dry-run
+rm /tmp/test-contact-import.vcf
+```
+
+- Should print a dry-run message to stderr
+- Should parse the VCF locally and fail early if malformed, without requiring CardDAV auth
+- Should not import anything
+
+### 37.12 Import/export vCard round-trip
+
+```bash
+cat > /tmp/test-contact-real.vcf << 'VCF'
+BEGIN:VCARD
+VERSION:4.0
+UID:test-contact-real-12345
+FN:Real Imported Contact
+N:Contact;Real Imported;;;
+EMAIL:real-imported@example.test
+END:VCARD
+VCF
+
+ID=$(fm contacts import /tmp/test-contact-real.vcf)
+fm contacts show "$ID"
+fm contacts export "$ID" > /tmp/test-contact-export.vcf
+grep "BEGIN:VCARD" /tmp/test-contact-export.vcf
+fm contacts delete "$ID" --force
+rm /tmp/test-contact-real.vcf /tmp/test-contact-export.vcf
+```
+
+- Import should output the contact ID
+- Show should display the imported contact
+- Export should contain `BEGIN:VCARD`
+- Cleanup should delete the imported contact
+
+### 37.13 Delete contact (confirmation prompt, type "n")
+
+```bash
+ID=$(fm contacts create --given-name Delete --family-name Prompt --email delete-prompt@example.test)
+fm contacts delete "$ID"
+# Type: n
+fm contacts show "$ID"
+fm contacts delete "$ID" --force
+```
+
+- First delete should ask for confirmation and cancel
+- Contact should still exist after cancellation
+- Force delete should remove it
+
+### 37.14 Delete contact (non-interactive without --force)
+
+```bash
+ID=$(fm contacts create --given-name Noninteractive --family-name Delete --email noninteractive-delete@example.test)
+printf '' | fm contacts delete "$ID"
+fm contacts delete "$ID" --force
+```
+
+- Non-interactive delete without `--force` should fail
+- Error should tell the user to use `--force`
+
+### 37.15 Import rejects non-vCard data
+
+```bash
+cat > /tmp/test-contact-bad.vcf << 'VCF'
+BEGIN:VCALENDAR
+VERSION:2.0
+END:VCALENDAR
+VCF
+fm contacts import /tmp/test-contact-bad.vcf --dry-run
+rm /tmp/test-contact-bad.vcf
+```
+
+- Should fail with an error mentioning vCard
+- Exit code: 1
+
+### 37.16 Import with path traversal
+
+```bash
+fm contacts import ../evil.vcf
+```
+
+- Should error: invalid file path
+- Exit code: 1
+
+### 37.17 Invalid contact identifier
+
+```bash
+fm contacts show "../evil"
+fm contacts show "contact?x=1"
+fm contacts show "contact#frag"
+fm contacts show "contact%252e"
+```
+
+- Should reject traversal, query parameters, fragments, and percent-encoded identifiers
+- Exit code: 1
+
+### 37.18 Bad app password for contacts
+
+```bash
+FASTMAIL_APP_PASSWORD=bad fm contacts list
+```
+
+- Should fail with a CardDAV/CalDAV authentication error
+- Should not print the app password
+- Exit code: 1

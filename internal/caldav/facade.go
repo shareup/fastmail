@@ -9,6 +9,7 @@ import (
 
 	"github.com/emersion/go-ical"
 	rawcaldav "github.com/emersion/go-webdav/caldav"
+	rawcarddav "github.com/emersion/go-webdav/carddav"
 )
 
 // Facade wraps a CalDAV Client and provides high-level methods.
@@ -39,6 +40,33 @@ func (f *Facade) GetCalendars() ([]Calendar, error) {
 		calendars = append(calendars, ParseCalendar(rc))
 	}
 	return calendars, nil
+}
+
+// GetAddressBooks returns all address books for the authenticated user.
+func (f *Facade) GetAddressBooks() ([]AddressBook, error) {
+	ctx := context.Background()
+	homeSet, err := f.client.FindAddressBookHomeSet(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cardClient, err := f.client.CardDAVClient()
+	if err != nil {
+		return nil, err
+	}
+
+	rawBooks, err := cardClient.FindAddressBooks(ctx, homeSet)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list address books: %w", err)
+	}
+	books := make([]AddressBook, 0, len(rawBooks))
+	for _, rawBook := range rawBooks {
+		books = append(books, AddressBook{
+			Path:        rawBook.Path,
+			Name:        rawBook.Name,
+			Description: rawBook.Description,
+		})
+	}
+	return books, nil
 }
 
 // CreateCalendar creates a new calendar with the given name and returns its path.
@@ -190,6 +218,42 @@ func (f *Facade) ListTodos(calendarPath string, filter TodoFilter) ([]Todo, erro
 		}
 	}
 	return todos, nil
+}
+
+// ListContacts returns contacts in the given address book. If addressBookPath is empty, searches all address books.
+func (f *Facade) ListContacts(addressBookPath string) ([]Contact, error) {
+	ctx := context.Background()
+	paths := []string{addressBookPath}
+	if addressBookPath == "" {
+		books, err := f.GetAddressBooks()
+		if err != nil {
+			return nil, err
+		}
+		paths = make([]string, len(books))
+		for i, book := range books {
+			paths[i] = book.Path
+		}
+	}
+
+	cardClient, err := f.client.CardDAVClient()
+	if err != nil {
+		return nil, err
+	}
+	query := &rawcarddav.AddressBookQuery{
+		DataRequest: rawcarddav.AddressDataRequest{AllProp: true},
+	}
+
+	var contacts []Contact
+	for _, path := range paths {
+		objects, err := cardClient.QueryAddressBook(ctx, path, query)
+		if err != nil {
+			return nil, fmt.Errorf("failed to query contacts: %w", err)
+		}
+		for _, obj := range objects {
+			contacts = append(contacts, ParseContact(obj))
+		}
+	}
+	return contacts, nil
 }
 
 func buildVTodoFilter(filter TodoFilter) (rawcaldav.CompFilter, error) {
@@ -394,6 +458,24 @@ func (f *Facade) GetTodo(calendarPath, uid string) (*Todo, error) {
 	return nil, fmt.Errorf("todo %q not found", uid)
 }
 
+// GetContact finds a contact by ID or path. If addressBookPath is empty, searches all address books.
+func (f *Facade) GetContact(addressBookPath, idOrPath string) (*Contact, error) {
+	if strings.TrimSpace(idOrPath) == "" {
+		return nil, fmt.Errorf("contact ID cannot be empty")
+	}
+	contacts, err := f.ListContacts(addressBookPath)
+	if err != nil {
+		return nil, err
+	}
+	for _, contact := range contacts {
+		if contact.ID == idOrPath || contact.Path == idOrPath || strings.TrimSuffix(pathBase(contact.Path), ".vcf") == idOrPath {
+			c := contact
+			return &c, nil
+		}
+	}
+	return nil, fmt.Errorf("contact %q not found", idOrPath)
+}
+
 // GetNextOccurrence finds the next upcoming occurrence of a recurring event.
 // It queries the CalDAV server with time-range expansion (now → +1 year) and
 // a UID filter, then returns the earliest occurrence with Start >= now.
@@ -505,6 +587,29 @@ func (f *Facade) CreateTodo(calendarPath string, data TodoData) (string, error) 
 	return uid, nil
 }
 
+// CreateContact creates a new vCard contact in the given address book and returns its ID.
+func (f *Facade) CreateContact(addressBookPath string, data ContactData) (string, error) {
+	ctx := context.Background()
+	card, err := BuildVCardContact(data)
+	if err != nil {
+		return "", fmt.Errorf("failed to build contact: %w", err)
+	}
+	uid, card, err := ensureVCardUID(card)
+	if err != nil {
+		return "", err
+	}
+	cardClient, err := f.client.CardDAVClient()
+	if err != nil {
+		return "", err
+	}
+
+	path := ensureTrailingSlash(addressBookPath) + uid + ".vcf"
+	if _, err := cardClient.PutAddressObject(ctx, path, card); err != nil {
+		return "", fmt.Errorf("failed to create contact: %w", err)
+	}
+	return uid, nil
+}
+
 // UpdateEvent updates an existing event with partial data.
 func (f *Facade) UpdateEvent(calendarPath, uid string, data EventData) error {
 	ctx := context.Background()
@@ -563,6 +668,31 @@ func (f *Facade) UpdateTodo(calendarPath, uid string, patch TodoPatch) error {
 	return nil
 }
 
+// UpdateContact applies a partial vCard update.
+func (f *Facade) UpdateContact(addressBookPath, idOrPath string, patch ContactPatch) error {
+	ctx := context.Background()
+	contact, err := f.GetContact(addressBookPath, idOrPath)
+	if err != nil {
+		return err
+	}
+	cardClient, err := f.client.CardDAVClient()
+	if err != nil {
+		return err
+	}
+	obj, err := cardClient.GetAddressObject(ctx, contact.Path)
+	if err != nil {
+		return fmt.Errorf("failed to get address object: %w", err)
+	}
+	merged, err := MergeContactData(obj.Card, patch)
+	if err != nil {
+		return fmt.Errorf("failed to merge contact data: %w", err)
+	}
+	if _, err := cardClient.PutAddressObject(ctx, contact.Path, merged); err != nil {
+		return fmt.Errorf("failed to update contact: %w", err)
+	}
+	return nil
+}
+
 // CompleteTodo marks an existing VTODO complete.
 func (f *Facade) CompleteTodo(calendarPath, uid string, completedAt time.Time) error {
 	ctx := context.Background()
@@ -607,6 +737,15 @@ func (f *Facade) DeleteTodo(calendarPath, uid string) error {
 		return err
 	}
 	return f.client.RemoveAll(context.Background(), todo.Path)
+}
+
+// DeleteContact deletes a contact by ID or path.
+func (f *Facade) DeleteContact(addressBookPath, idOrPath string) error {
+	contact, err := f.GetContact(addressBookPath, idOrPath)
+	if err != nil {
+		return err
+	}
+	return f.client.RemoveAll(context.Background(), contact.Path)
 }
 
 // ImportICS imports iCalendar data into the given calendar and returns the UID.
@@ -666,6 +805,28 @@ func (f *Facade) ImportTodoICS(calendarPath string, data []byte) (string, error)
 	return uid, nil
 }
 
+// ImportVCard imports vCard data into the given address book and returns the contact ID.
+func (f *Facade) ImportVCard(addressBookPath string, data []byte) (string, error) {
+	ctx := context.Background()
+	card, err := DecodeVCard(data)
+	if err != nil {
+		return "", err
+	}
+	uid, card, err := ensureVCardUID(card)
+	if err != nil {
+		return "", err
+	}
+	cardClient, err := f.client.CardDAVClient()
+	if err != nil {
+		return "", err
+	}
+	path := ensureTrailingSlash(addressBookPath) + uid + ".vcf"
+	if _, err := cardClient.PutAddressObject(ctx, path, card); err != nil {
+		return "", fmt.Errorf("failed to import contact: %w", err)
+	}
+	return uid, nil
+}
+
 // ExportICS exports an event as iCalendar data.
 func (f *Facade) ExportICS(calendarPath, uid string) ([]byte, error) {
 	ev, err := f.GetEvent(calendarPath, uid)
@@ -714,9 +875,33 @@ func (f *Facade) ExportTodoICS(calendarPath, uid string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// ExportVCard exports a contact as vCard data.
+func (f *Facade) ExportVCard(addressBookPath, idOrPath string) ([]byte, error) {
+	contact, err := f.GetContact(addressBookPath, idOrPath)
+	if err != nil {
+		return nil, err
+	}
+	cardClient, err := f.client.CardDAVClient()
+	if err != nil {
+		return nil, err
+	}
+	obj, err := cardClient.GetAddressObject(context.Background(), contact.Path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get address object: %w", err)
+	}
+	return EncodeVCard(obj.Card)
+}
+
 func ensureTrailingSlash(path string) string {
 	if !strings.HasSuffix(path, "/") {
 		return path + "/"
 	}
 	return path
+}
+
+func pathBase(p string) string {
+	if idx := strings.LastIndex(p, "/"); idx >= 0 {
+		return p[idx+1:]
+	}
+	return p
 }

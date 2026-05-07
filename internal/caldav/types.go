@@ -110,3 +110,49 @@ type TodoPatch struct {
 	PercentComplete *int
 	Categories      *[]string
 }
+
+// AddressBook represents a CardDAV address book.
+type AddressBook struct {
+	Path        string
+	Name        string
+	Description string
+}
+
+// Contact represents a CardDAV vCard contact.
+type Contact struct {
+	ID           string
+	Path         string
+	FullName     string
+	GivenName    string
+	FamilyName   string
+	Emails       []string
+	Phones       []string
+	Organization string
+	Title        string
+	Note         string
+	ETag         string
+}
+
+// ContactData is the input for creating a contact.
+type ContactData struct {
+	FullName     string
+	GivenName    string
+	FamilyName   string
+	Emails       []string
+	Phones       []string
+	Organization string
+	Title        string
+	Note         string
+}
+
+// ContactPatch is the input for partially updating a contact.
+type ContactPatch struct {
+	FullName     *string
+	GivenName    *string
+	FamilyName   *string
+	Emails       *[]string
+	Phones       *[]string
+	Organization *string
+	Title        *string
+	Note         *string
+}

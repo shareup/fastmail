@@ -46,6 +46,10 @@ register_documented_integration_cases() {
                 group="todo"
                 func="scenario_todo_agent"
                 ;;
+            37)
+                group="contacts"
+                func="scenario_contacts_agent"
+                ;;
             *)
                 group="misc"
                 func="scenario_utility_agent"
@@ -53,7 +57,7 @@ register_documented_integration_cases() {
         esac
 
         case "$number" in
-            1.1 | 1.13 | 1.14 | 2.11 | 9.4 | 17.6 | 26.12 | 31.3 | 36.13)
+            1.1 | 1.13 | 1.14 | 2.11 | 9.4 | 17.6 | 26.12 | 31.3 | 36.13 | 37.13)
                 mode="human"
                 group="tty"
                 func="scenario_tty_human"

@@ -21,6 +21,10 @@ scenario_utility_agent() {
     assert_exit 0 || return 1
     assert_json_stdout || return 1
 
+    run_fm schema contacts create
+    assert_exit 0 || return 1
+    assert_json_stdout || return 1
+
     run_fm email send --schema
     assert_exit 0 || return 1
     assert_json_stdout || return 1
@@ -39,6 +43,10 @@ scenario_utility_agent() {
     run_fm contact --help
     assert_exit 0 || return 1
     assert_stdout_contains "contacts" || return 1
+
+    run_fm help contacts show
+    assert_exit 0 || return 1
+    assert_stdout_contains "Show full details" || return 1
 
     run_fm_env "FASTMAIL_TOKEN=" "FASTMAIL_USERNAME=" "FASTMAIL_APP_PASSWORD=" -- mailbox list
     assert_exit 1 || return 1

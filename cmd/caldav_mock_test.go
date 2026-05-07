@@ -50,47 +50,77 @@ type mockCalDAVClient struct {
 	exportTodoData  []byte
 	exportTodoErr   error
 
+	// Contacts
+	addressBooks      []caldav.AddressBook
+	addressBooksErr   error
+	contacts          []caldav.Contact
+	contactsErr       error
+	contact           *caldav.Contact
+	contactErr        error
+	createdContactID  string
+	createContactErr  error
+	updateContactErr  error
+	deleteContactErr  error
+	importedContactID string
+	importContactErr  error
+	exportContactData []byte
+	exportContactErr  error
+
 	// Captures
-	createdCalPath      string
-	createdCalName      string
-	deletedCalPath      string
-	renamedCalPath      string
-	renamedCalName      string
-	listCalPath         string
-	listFilter          caldav.EventFilter
-	gotEventCalPath     string
-	gotEventUID         string
-	createdEventPath    string
-	createdEventData    *caldav.EventData
-	updatedEventPath    string
-	updatedEventUID     string
-	updatedEventData    *caldav.EventData
-	deletedEventPath    string
-	deletedEventUID     string
-	nextOccCalPath      string
-	nextOccUID          string
-	importedCalPath     string
-	importedData        []byte
-	exportedCalPath     string
-	exportedUID         string
-	listTodoCalPath     string
-	listTodoFilter      caldav.TodoFilter
-	gotTodoCalPath      string
-	gotTodoUID          string
-	createdTodoPath     string
-	createdTodoData     *caldav.TodoData
-	updatedTodoPath     string
-	updatedTodoUID      string
-	updatedTodoPatch    *caldav.TodoPatch
-	completedTodoPath   string
-	completedTodoUIDs   []string
-	completedTodoAt     time.Time
-	deletedTodoPath     string
-	deletedTodoUID      string
-	importedTodoCalPath string
-	importedTodoData    []byte
-	exportedTodoCalPath string
-	exportedTodoUID     string
+	createdCalPath          string
+	createdCalName          string
+	deletedCalPath          string
+	renamedCalPath          string
+	renamedCalName          string
+	listCalPath             string
+	listFilter              caldav.EventFilter
+	gotEventCalPath         string
+	gotEventUID             string
+	createdEventPath        string
+	createdEventData        *caldav.EventData
+	updatedEventPath        string
+	updatedEventUID         string
+	updatedEventData        *caldav.EventData
+	deletedEventPath        string
+	deletedEventUID         string
+	nextOccCalPath          string
+	nextOccUID              string
+	importedCalPath         string
+	importedData            []byte
+	exportedCalPath         string
+	exportedUID             string
+	listTodoCalPath         string
+	listTodoFilter          caldav.TodoFilter
+	gotTodoCalPath          string
+	gotTodoUID              string
+	createdTodoPath         string
+	createdTodoData         *caldav.TodoData
+	updatedTodoPath         string
+	updatedTodoUID          string
+	updatedTodoPatch        *caldav.TodoPatch
+	completedTodoPath       string
+	completedTodoUIDs       []string
+	completedTodoAt         time.Time
+	deletedTodoPath         string
+	deletedTodoUID          string
+	importedTodoCalPath     string
+	importedTodoData        []byte
+	exportedTodoCalPath     string
+	exportedTodoUID         string
+	listContactsBookPath    string
+	gotContactBookPath      string
+	gotContactID            string
+	createdContactPath      string
+	createdContactData      *caldav.ContactData
+	updatedContactBookPath  string
+	updatedContactID        string
+	updatedContactPatch     *caldav.ContactPatch
+	deletedContactBookPath  string
+	deletedContactID        string
+	importedContactBookPath string
+	importedContactData     []byte
+	exportedContactBookPath string
+	exportedContactID       string
 }
 
 func (m *mockCalDAVClient) GetCalendars() ([]caldav.Calendar, error) {
@@ -210,4 +240,50 @@ func (m *mockCalDAVClient) ExportTodoICS(calendarPath, uid string) ([]byte, erro
 	m.exportedTodoCalPath = calendarPath
 	m.exportedTodoUID = uid
 	return m.exportTodoData, m.exportTodoErr
+}
+
+func (m *mockCalDAVClient) GetAddressBooks() ([]caldav.AddressBook, error) {
+	return m.addressBooks, m.addressBooksErr
+}
+
+func (m *mockCalDAVClient) ListContacts(addressBookPath string) ([]caldav.Contact, error) {
+	m.listContactsBookPath = addressBookPath
+	return m.contacts, m.contactsErr
+}
+
+func (m *mockCalDAVClient) GetContact(addressBookPath, idOrPath string) (*caldav.Contact, error) {
+	m.gotContactBookPath = addressBookPath
+	m.gotContactID = idOrPath
+	return m.contact, m.contactErr
+}
+
+func (m *mockCalDAVClient) CreateContact(addressBookPath string, contact caldav.ContactData) (string, error) {
+	m.createdContactPath = addressBookPath
+	m.createdContactData = &contact
+	return m.createdContactID, m.createContactErr
+}
+
+func (m *mockCalDAVClient) UpdateContact(addressBookPath, idOrPath string, patch caldav.ContactPatch) error {
+	m.updatedContactBookPath = addressBookPath
+	m.updatedContactID = idOrPath
+	m.updatedContactPatch = &patch
+	return m.updateContactErr
+}
+
+func (m *mockCalDAVClient) DeleteContact(addressBookPath, idOrPath string) error {
+	m.deletedContactBookPath = addressBookPath
+	m.deletedContactID = idOrPath
+	return m.deleteContactErr
+}
+
+func (m *mockCalDAVClient) ImportVCard(addressBookPath string, data []byte) (string, error) {
+	m.importedContactBookPath = addressBookPath
+	m.importedContactData = data
+	return m.importedContactID, m.importContactErr
+}
+
+func (m *mockCalDAVClient) ExportVCard(addressBookPath, idOrPath string) ([]byte, error) {
+	m.exportedContactBookPath = addressBookPath
+	m.exportedContactID = idOrPath
+	return m.exportContactData, m.exportContactErr
 }

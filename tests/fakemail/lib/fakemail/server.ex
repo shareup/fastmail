@@ -13,6 +13,7 @@ defmodule Fakemail.Server do
   @mail "urn:ietf:params:jmap:mail"
   @submission "urn:ietf:params:jmap:submission"
   @caldav "urn:ietf:params:xml:ns:caldav"
+  @carddav "urn:ietf:params:xml:ns:carddav"
   @dav "DAV:"
 
   def start_link(opts) do
@@ -113,7 +114,7 @@ defmodule Fakemail.Server do
 
       request.method == "GET" and request.path == "/.well-known/carddav" ->
         with_basic_auth(request, state, fn state ->
-          {redirect("#{state.base_url}/dav/addressbooks/#{@username}/"), state}
+          {redirect("#{state.base_url}/dav/"), state}
         end)
 
       request.path == "/dav" or String.starts_with?(request.path, "/dav/") ->
@@ -911,7 +912,7 @@ defmodule Fakemail.Server do
 
       request.method == "OPTIONS" ->
         {response(200, "text/plain", "", [
-           {"dav", "1, 3, calendar-access"},
+           {"dav", "1, 3, calendar-access, addressbook"},
            {"allow", "OPTIONS, PROPFIND, REPORT, GET, PUT, DELETE, MKCALENDAR, PROPPATCH"}
          ]), state}
 
@@ -922,13 +923,13 @@ defmodule Fakemail.Server do
         handle_report(request, state)
 
       request.method == "GET" ->
-        handle_calendar_get(request, state)
+        handle_dav_get(request, state)
 
       request.method == "PUT" ->
-        handle_calendar_put(request, state)
+        handle_dav_put(request, state)
 
       request.method == "DELETE" ->
-        handle_calendar_delete(request, state)
+        handle_dav_delete(request, state)
 
       request.method == "MKCALENDAR" ->
         handle_mkcalendar(request, state)
@@ -951,7 +952,12 @@ defmodule Fakemail.Server do
           {xml(207, multistatus([prop_response(path, current_user_principal_prop())])), state}
 
         path == "/dav/principals/#{@username}/" ->
-          {xml(207, multistatus([prop_response(path, calendar_home_set_prop())])), state}
+          {xml(
+             207,
+             multistatus([
+               prop_response(path, calendar_home_set_prop() <> addressbook_home_set_prop())
+             ])
+           ), state}
 
         path == "/dav/calendars/#{@username}/" and depth in ["1", "infinity"] ->
           responses =
@@ -963,9 +969,25 @@ defmodule Fakemail.Server do
 
           {xml(207, multistatus(responses)), state}
 
+        path == "/dav/addressbooks/#{@username}/" and depth in ["1", "infinity"] ->
+          responses =
+            [prop_response(path, resource_collection_prop())] ++
+              Enum.map(state.address_book_order, fn book_path ->
+                book = state.address_books[book_path]
+                prop_response(book_path, addressbook_props(book))
+              end)
+
+          {xml(207, multistatus(responses)), state}
+
         Map.has_key?(state.calendars, path) ->
           {xml(207, multistatus([prop_response(path, calendar_props(state.calendars[path]))])),
            state}
+
+        Map.has_key?(state.address_books, path) ->
+          {xml(
+             207,
+             multistatus([prop_response(path, addressbook_props(state.address_books[path]))])
+           ), state}
 
         true ->
           {text(404, "not found"), state}
@@ -976,14 +998,18 @@ defmodule Fakemail.Server do
   end
 
   defp handle_report(request, state) do
-    with :ok <- validate_xml(request.body, ["calendar-query", "calendar-multiget"]) do
+    with :ok <-
+           validate_xml(request.body, [
+             "calendar-query",
+             "calendar-multiget",
+             "addressbook-query",
+             "addressbook-multiget"
+           ]) do
       path = ensure_trailing_slash(request.path)
 
-      case state.calendars[path] do
-        nil ->
-          {text(404, "calendar not found"), state}
-
-        calendar ->
+      cond do
+        Map.has_key?(state.calendars, path) ->
+          calendar = state.calendars[path]
           filters = report_filters(request.body)
 
           responses =
@@ -993,16 +1019,42 @@ defmodule Fakemail.Server do
             |> Enum.map(&calendar_object_response/1)
 
           {xml(207, multistatus(responses)), state}
+
+        Map.has_key?(state.address_books, path) ->
+          book = state.address_books[path]
+          filters = addressbook_report_filters(request.body)
+
+          responses =
+            book.objects
+            |> Map.values()
+            |> Enum.filter(&matches_address_object?(&1, filters))
+            |> Enum.map(&address_object_response/1)
+
+          {xml(207, multistatus(responses)), state}
+
+        true ->
+          {text(404, "collection not found"), state}
       end
     else
       {:error, reason} -> {text(400, "malformed XML: #{inspect(reason)}"), state}
     end
   end
 
-  defp handle_calendar_get(request, state) do
+  defp handle_dav_get(request, state) do
     case find_calendar_object(state, request.path) do
       nil ->
-        {text(404, "calendar object not found"), state}
+        case find_address_object(state, request.path) do
+          nil ->
+            {text(404, "DAV object not found"), state}
+
+          object ->
+            headers = [
+              {"etag", ~s("#{object.etag}")},
+              {"last-modified", object.last_modified}
+            ]
+
+            {response(200, "text/vcard", object.data, headers), state}
+        end
 
       object ->
         headers = [
@@ -1011,6 +1063,19 @@ defmodule Fakemail.Server do
         ]
 
         {response(200, "text/calendar", object.data, headers), state}
+    end
+  end
+
+  defp handle_dav_put(request, state) do
+    cond do
+      calendar_for_object_path(state, request.path) != nil ->
+        handle_calendar_put(request, state)
+
+      address_book_for_object_path(state, request.path) != nil ->
+        handle_address_put(request, state)
+
+      true ->
+        {text(404, "collection not found"), state}
     end
   end
 
@@ -1040,7 +1105,33 @@ defmodule Fakemail.Server do
     end
   end
 
-  defp handle_calendar_delete(request, state) do
+  defp handle_address_put(request, state) do
+    with :ok <- validate_vcard_data(request.body),
+         {book_path, book} when not is_nil(book) <-
+           address_book_for_object_path(state, request.path) do
+      object = address_object(request.path, request.body, state.next_etag)
+      existed? = Map.has_key?(book.objects, request.path)
+      book = %{book | objects: Map.put(book.objects, request.path, object)}
+
+      state = %{
+        state
+        | address_books: Map.put(state.address_books, book_path, book),
+          next_etag: state.next_etag + 1
+      }
+
+      status = if existed?, do: 204, else: 201
+
+      {response(status, "text/plain", "", [
+         {"etag", ~s("#{object.etag}")},
+         {"location", request.path}
+       ]), state}
+    else
+      {:error, reason} -> {text(400, "invalid vCard data: #{inspect(reason)}"), state}
+      nil -> {text(404, "address book not found"), state}
+    end
+  end
+
+  defp handle_dav_delete(request, state) do
     path = ensure_trailing_slash(request.path)
 
     cond do
@@ -1060,7 +1151,16 @@ defmodule Fakemail.Server do
             {no_content(), %{state | calendars: Map.put(state.calendars, cal_path, calendar)}}
 
           nil ->
-            {text(404, "not found"), state}
+            case address_book_for_object_path(state, request.path) do
+              {book_path, book} ->
+                book = %{book | objects: Map.delete(book.objects, request.path)}
+
+                {no_content(),
+                 %{state | address_books: Map.put(state.address_books, book_path, book)}}
+
+              nil ->
+                {text(404, "not found"), state}
+            end
         end
     end
   end
@@ -1183,6 +1283,7 @@ defmodule Fakemail.Server do
       next_blob: 1,
       next_submission: 1,
       next_etag: 10,
+      next_contact: 100,
       journal: [],
       mailboxes: seed_mailboxes(),
       mailbox_order: ["mb-inbox", "mb-drafts", "mb-sent", "mb-trash", "mb-archive", "mb-empty"],
@@ -1201,6 +1302,11 @@ defmodule Fakemail.Server do
       calendar_order: [
         "/dav/calendars/#{@username}/personal/",
         "/dav/calendars/#{@username}/tasks/"
+      ],
+      address_books: seed_address_books(),
+      address_book_order: [
+        "/dav/addressbooks/#{@username}/contacts/",
+        "/dav/addressbooks/#{@username}/empty/"
       ]
     }
 
@@ -1654,6 +1760,86 @@ defmodule Fakemail.Server do
     }
   end
 
+  defp seed_address_books do
+    contacts_path = "/dav/addressbooks/#{@username}/contacts/"
+    empty_path = "/dav/addressbooks/#{@username}/empty/"
+
+    alice =
+      address_object(
+        contacts_path <> "contact-alice.vcf",
+        """
+        BEGIN:VCARD
+        VERSION:4.0
+        UID:contact-alice
+        FN:Alice Example
+        N:Example;Alice;;;
+        EMAIL:alice@example.test
+        TEL:+1-555-0100
+        ORG:Example Co
+        TITLE:Director
+        NOTE:Primary contact fixture.
+        END:VCARD
+        """,
+        5
+      )
+
+    multi =
+      address_object(
+        contacts_path <> "contact-multi.vcf",
+        """
+        BEGIN:VCARD
+        VERSION:4.0
+        UID:contact-multi
+        FN:Casey Multi
+        N:Multi;Casey;;;
+        EMAIL:casey@example.test
+        EMAIL:casey.work@example.test
+        TEL:+1-555-0101
+        TEL:+1-555-0102
+        ORG:Example Co
+        TITLE:Support Lead
+        END:VCARD
+        """,
+        6
+      )
+
+    special =
+      address_object(
+        contacts_path <> "contact-special.vcf",
+        """
+        BEGIN:VCARD
+        VERSION:4.0
+        UID:contact-special
+        FN:A. Example Jr.
+        N:Example;A.;;;Jr.
+        EMAIL:a.special+tag@example.test
+        TEL:+1-555-0199
+        NOTE:Contains punctuation and plus-address fixture data.
+        END:VCARD
+        """,
+        7
+      )
+
+    %{
+      contacts_path => %{
+        path: contacts_path,
+        name: "Contacts",
+        description: "Default address book",
+        objects: %{
+          alice.path => alice,
+          multi.path => multi,
+          special.path => special
+        }
+      },
+      empty_path => %{
+        path: empty_path,
+        name: "Empty Contacts",
+        description: "Empty address book",
+        objects: %{}
+      }
+    }
+  end
+
   defp mailbox_json(mailbox, state) do
     id = mailbox["id"]
 
@@ -1840,10 +2026,25 @@ defmodule Fakemail.Server do
     end)
   end
 
+  defp address_book_for_object_path(state, path) do
+    state.address_books
+    |> Enum.sort_by(fn {book_path, _book} -> byte_size(book_path) end, :desc)
+    |> Enum.find(fn {book_path, _book} ->
+      String.starts_with?(path, book_path) and path != book_path
+    end)
+  end
+
   defp find_calendar_object(state, path) do
     case calendar_for_object_path(state, path) do
       nil -> nil
       {_cal_path, calendar} -> calendar.objects[path]
+    end
+  end
+
+  defp find_address_object(state, path) do
+    case address_book_for_object_path(state, path) do
+      nil -> nil
+      {_book_path, book} -> book.objects[path]
     end
   end
 
@@ -1852,6 +2053,15 @@ defmodule Fakemail.Server do
       path: path,
       data: normalize_ics(data),
       component: component_from_ics(data),
+      etag: "fakemail-etag-#{etag_n}",
+      last_modified: "Wed, 06 May 2026 12:00:00 GMT"
+    }
+  end
+
+  defp address_object(path, data, etag_n) do
+    %{
+      path: path,
+      data: normalize_vcf(data),
       etag: "fakemail-etag-#{etag_n}",
       last_modified: "Wed, 06 May 2026 12:00:00 GMT"
     }
@@ -1878,6 +2088,22 @@ defmodule Fakemail.Server do
     end
   end
 
+  defp validate_vcard_data(body) do
+    cond do
+      not String.contains?(body, "BEGIN:VCARD") ->
+        {:error, :missing_vcard}
+
+      not String.contains?(body, "END:VCARD") ->
+        {:error, :missing_vcard_end}
+
+      not Regex.match?(~r/^FN(?:;[^:]*)?:.+$/m, body) ->
+        {:error, :missing_fn}
+
+      true ->
+        :ok
+    end
+  end
+
   defp report_filters(body) do
     %{
       component: report_component(body),
@@ -1887,6 +2113,15 @@ defmodule Fakemail.Server do
       status: prop_text_match(body, "STATUS"),
       start: time_range_attr(body, "start"),
       end: time_range_attr(body, "end")
+    }
+  end
+
+  defp addressbook_report_filters(body) do
+    %{
+      uid: prop_text_match(body, "UID"),
+      fn: prop_text_match(body, "FN"),
+      email: prop_text_match(body, "EMAIL"),
+      tel: prop_text_match(body, "TEL")
     }
   end
 
@@ -1926,6 +2161,13 @@ defmodule Fakemail.Server do
       prop_match?(object.data, "LOCATION", filters.location) and
       prop_match?(object.data, "STATUS", filters.status) and
       time_range_match?(object.data, object.component, filters.start, filters.end)
+  end
+
+  defp matches_address_object?(object, filters) do
+    prop_match?(object.data, "UID", filters.uid) and
+      prop_match?(object.data, "FN", filters.fn) and
+      prop_match?(object.data, "EMAIL", filters.email) and
+      prop_match?(object.data, "TEL", filters.tel)
   end
 
   defp prop_match?(_data, _prop, nil), do: true
@@ -2019,12 +2261,27 @@ defmodule Fakemail.Server do
     prop_response(object.path, props)
   end
 
+  defp address_object_response(object) do
+    props = """
+    <CARD:address-data>#{xml_escape(object.data)}</CARD:address-data>
+    <D:getetag>&quot;#{xml_escape(object.etag)}&quot;</D:getetag>
+    <D:getlastmodified>#{object.last_modified}</D:getlastmodified>
+    <D:getcontentlength>#{byte_size(object.data)}</D:getcontentlength>
+    """
+
+    prop_response(object.path, props)
+  end
+
   defp current_user_principal_prop do
     "<D:current-user-principal><D:href>/dav/principals/#{@username}/</D:href></D:current-user-principal>"
   end
 
   defp calendar_home_set_prop do
     "<C:calendar-home-set><D:href>/dav/calendars/#{@username}/</D:href></C:calendar-home-set>"
+  end
+
+  defp addressbook_home_set_prop do
+    "<CARD:addressbook-home-set><D:href>/dav/addressbooks/#{@username}/</D:href></CARD:addressbook-home-set>"
   end
 
   defp resource_collection_prop do
@@ -2045,6 +2302,19 @@ defmodule Fakemail.Server do
     """
   end
 
+  defp addressbook_props(book) do
+    """
+    <D:resourcetype><D:collection/><CARD:addressbook/></D:resourcetype>
+    <D:displayname>#{xml_escape(book.name)}</D:displayname>
+    <CARD:addressbook-description>#{xml_escape(book.description)}</CARD:addressbook-description>
+    <CARD:max-resource-size>50000000</CARD:max-resource-size>
+    <CARD:supported-address-data>
+      <CARD:address-data-type content-type="text/vcard" version="4.0"/>
+      <CARD:address-data-type content-type="text/vcard" version="3.0"/>
+    </CARD:supported-address-data>
+    """
+  end
+
   defp prop_response(path, props) do
     """
     <D:response>
@@ -2062,7 +2332,7 @@ defmodule Fakemail.Server do
   defp multistatus(responses) do
     """
     <?xml version="1.0" encoding="utf-8"?>
-    <D:multistatus xmlns:D="#{@dav}" xmlns:C="#{@caldav}">
+    <D:multistatus xmlns:D="#{@dav}" xmlns:C="#{@caldav}" xmlns:CARD="#{@carddav}">
     #{Enum.join(responses, "\n")}
     </D:multistatus>
     """
@@ -2129,6 +2399,13 @@ defmodule Fakemail.Server do
   end
 
   defp normalize_ics(data) do
+    data
+    |> String.trim()
+    |> String.replace("\r\n", "\n")
+    |> Kernel.<>("\n")
+  end
+
+  defp normalize_vcf(data) do
     data
     |> String.trim()
     |> String.replace("\r\n", "\n")

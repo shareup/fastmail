@@ -38,6 +38,16 @@ type CalDAVClient interface {
 	DeleteTodo(calendarPath, uid string) error
 	ImportTodoICS(calendarPath string, data []byte) (string, error)
 	ExportTodoICS(calendarPath, uid string) ([]byte, error)
+
+	// Contacts
+	GetAddressBooks() ([]caldav.AddressBook, error)
+	ListContacts(addressBookPath string) ([]caldav.Contact, error)
+	GetContact(addressBookPath, idOrPath string) (*caldav.Contact, error)
+	CreateContact(addressBookPath string, contact caldav.ContactData) (string, error)
+	UpdateContact(addressBookPath, idOrPath string, patch caldav.ContactPatch) error
+	DeleteContact(addressBookPath, idOrPath string) error
+	ImportVCard(addressBookPath string, data []byte) (string, error)
+	ExportVCard(addressBookPath, idOrPath string) ([]byte, error)
 }
 
 var eventCmd = &cobra.Command{

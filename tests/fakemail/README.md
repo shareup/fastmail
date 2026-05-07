@@ -1,9 +1,7 @@
 # Fakemail
 
 `fakemail` is a tiny Elixir service that implements enough of Fastmail's
-public JMAP, WebDAV, and CalDAV wire contracts for integration tests.
-Contacts commands are currently help-only in the CLI, so CardDAV is limited to
-discovery stubs until contact operations exist.
+public JMAP, WebDAV, CalDAV, and CardDAV wire contracts for integration tests.
 
 It intentionally avoids external dependencies so the integration suite can run
 without fetching Hex packages.

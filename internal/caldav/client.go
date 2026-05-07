@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	rawcaldav "github.com/emersion/go-webdav/caldav"
+	rawcarddav "github.com/emersion/go-webdav/carddav"
 
 	"github.com/emersion/go-webdav"
 )
@@ -15,19 +16,29 @@ import (
 // Endpoint is the Fastmail CalDAV server URL.
 const Endpoint = "https://caldav.fastmail.com/"
 
-// Client wraps the go-webdav CalDAV client with discovery and raw HTTP methods.
+// CardDAVEndpoint is the Fastmail CardDAV server URL.
+const CardDAVEndpoint = "https://carddav.fastmail.com/"
+
+// Client wraps go-webdav CalDAV/CardDAV clients with discovery and raw HTTP methods.
 type Client struct {
-	caldav   *rawcaldav.Client
-	httpC    webdav.HTTPClient
-	endpoint string
-	homeSet  string // cached after discovery
+	caldav             *rawcaldav.Client
+	carddav            *rawcarddav.Client
+	httpC              webdav.HTTPClient
+	endpoint           string
+	cardEndpoint       string
+	caldavBaseURL      string
+	carddavBaseURL     string
+	username           string
+	appPassword        string
+	homeSet            string // cached after discovery
+	addressBookHomeSet string // cached after discovery
 }
 
 // NewClient creates a new CalDAV client with basic auth.
 // It discovers the actual CalDAV endpoint via .well-known/caldav before
 // creating the underlying go-webdav client.
 func NewClient(username, appPassword string) (*Client, error) {
-	endpoint, err := discoverEndpoint(Endpoint, username, appPassword)
+	endpoint, err := discoverEndpoint(Endpoint, "caldav", username, appPassword)
 	if err != nil {
 		return nil, fmt.Errorf("failed to discover CalDAV endpoint: %w", err)
 	}
@@ -38,9 +49,13 @@ func NewClient(username, appPassword string) (*Client, error) {
 		return nil, fmt.Errorf("failed to create CalDAV client: %w", err)
 	}
 	return &Client{
-		caldav:   caldavClient,
-		httpC:    httpC,
-		endpoint: endpoint,
+		caldav:         caldavClient,
+		httpC:          httpC,
+		endpoint:       endpoint,
+		caldavBaseURL:  Endpoint,
+		carddavBaseURL: CardDAVEndpoint,
+		username:       username,
+		appPassword:    appPassword,
 	}, nil
 }
 
@@ -48,7 +63,7 @@ func NewClient(username, appPassword string) (*Client, error) {
 // root instead of the built-in Fastmail endpoint. It still performs standard
 // .well-known/caldav discovery against that root.
 func NewClientWithEndpoint(baseURL, username, appPassword string) (*Client, error) {
-	endpoint, err := discoverEndpoint(baseURL, username, appPassword)
+	endpoint, err := discoverEndpoint(baseURL, "caldav", username, appPassword)
 	if err != nil {
 		return nil, fmt.Errorf("failed to discover CalDAV endpoint: %w", err)
 	}
@@ -59,23 +74,27 @@ func NewClientWithEndpoint(baseURL, username, appPassword string) (*Client, erro
 		return nil, fmt.Errorf("failed to create CalDAV client: %w", err)
 	}
 	return &Client{
-		caldav:   caldavClient,
-		httpC:    httpC,
-		endpoint: endpoint,
+		caldav:         caldavClient,
+		httpC:          httpC,
+		endpoint:       endpoint,
+		caldavBaseURL:  baseURL,
+		carddavBaseURL: baseURL,
+		username:       username,
+		appPassword:    appPassword,
 	}, nil
 }
 
-// discoverEndpoint resolves the CalDAV endpoint by following the
-// .well-known/caldav redirect. baseURL is the server root (e.g.
+// discoverEndpoint resolves a DAV endpoint by following the requested
+// .well-known redirect. baseURL is the server root (e.g.
 // "https://caldav.fastmail.com/").
-func discoverEndpoint(baseURL, username, appPassword string) (string, error) {
+func discoverEndpoint(baseURL, service, username, appPassword string) (string, error) {
 	noRedirect := &http.Client{
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
 
-	wellKnownURL := strings.TrimRight(baseURL, "/") + "/.well-known/caldav"
+	wellKnownURL := strings.TrimRight(baseURL, "/") + "/.well-known/" + service
 	req, err := http.NewRequest("GET", wellKnownURL, nil)
 	if err != nil {
 		return "", err
@@ -105,12 +124,31 @@ func discoverEndpoint(baseURL, username, appPassword string) (string, error) {
 		return wellKnownURL, nil
 	}
 
-	return "", fmt.Errorf("CalDAV endpoint discovery failed: HTTP %d", resp.StatusCode)
+	return "", fmt.Errorf("%s endpoint discovery failed: HTTP %d", service, resp.StatusCode)
 }
 
 // CalDAVClient returns the underlying go-webdav CalDAV client.
 func (c *Client) CalDAVClient() *rawcaldav.Client {
 	return c.caldav
+}
+
+// CardDAVClient returns the underlying go-webdav CardDAV client.
+func (c *Client) CardDAVClient() (*rawcarddav.Client, error) {
+	if c.carddav != nil {
+		return c.carddav, nil
+	}
+
+	endpoint, err := discoverEndpoint(c.carddavBaseURL, "carddav", c.username, c.appPassword)
+	if err != nil {
+		return nil, fmt.Errorf("failed to discover CardDAV endpoint: %w", err)
+	}
+	carddavClient, err := rawcarddav.NewClient(c.httpC, endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create CardDAV client: %w", err)
+	}
+	c.cardEndpoint = endpoint
+	c.carddav = carddavClient
+	return c.carddav, nil
 }
 
 // FindHomeSet discovers the calendar home set for the authenticated user.
@@ -130,6 +168,28 @@ func (c *Client) FindHomeSet(ctx context.Context) (string, error) {
 	}
 
 	c.homeSet = homeSet
+	return homeSet, nil
+}
+
+// FindAddressBookHomeSet discovers the address book home set for the authenticated user.
+func (c *Client) FindAddressBookHomeSet(ctx context.Context) (string, error) {
+	if c.addressBookHomeSet != "" {
+		return c.addressBookHomeSet, nil
+	}
+
+	carddavClient, err := c.CardDAVClient()
+	if err != nil {
+		return "", err
+	}
+	principal, err := carddavClient.FindCurrentUserPrincipal(ctx)
+	if err != nil {
+		return "", fmt.Errorf("failed to find current user principal: %w", err)
+	}
+	homeSet, err := carddavClient.FindAddressBookHomeSet(ctx, principal)
+	if err != nil {
+		return "", fmt.Errorf("failed to find address book home set: %w", err)
+	}
+	c.addressBookHomeSet = homeSet
 	return homeSet, nil
 }
 

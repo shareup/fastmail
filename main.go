@@ -19,7 +19,7 @@ func main() {
 			os.Exit(2) // Exit code 2 for misuse per CLAUDE.md
 		}
 		// Print the error for other cases
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "fastmail: error: %v\n", err)
 		// Unknown command is still misuse, use exit code 2
 		if isMisuseError(err) {
 			os.Exit(2)
