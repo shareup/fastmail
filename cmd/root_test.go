@@ -79,6 +79,18 @@ func TestRootCommand(t *testing.T) {
 			wantOutput: "contacts",
 			wantErr:    false,
 		},
+		{
+			name:       "address-book --help succeeds",
+			args:       []string{"address-book", "--help"},
+			wantOutput: "address-book",
+			wantErr:    false,
+		},
+		{
+			name:       "ab alias --help succeeds",
+			args:       []string{"ab", "--help"},
+			wantOutput: "address-book",
+			wantErr:    false,
+		},
 	}
 
 	for _, tt := range tests {

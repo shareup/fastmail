@@ -51,20 +51,23 @@ type mockCalDAVClient struct {
 	exportTodoErr   error
 
 	// Contacts
-	addressBooks      []caldav.AddressBook
-	addressBooksErr   error
-	contacts          []caldav.Contact
-	contactsErr       error
-	contact           *caldav.Contact
-	contactErr        error
-	createdContactID  string
-	createContactErr  error
-	updateContactErr  error
-	deleteContactErr  error
-	importedContactID string
-	importContactErr  error
-	exportContactData []byte
-	exportContactErr  error
+	addressBooks         []caldav.AddressBook
+	addressBooksErr      error
+	createAddressBookErr error
+	deleteAddressBookErr error
+	renameAddressBookErr error
+	contacts             []caldav.Contact
+	contactsErr          error
+	contact              *caldav.Contact
+	contactErr           error
+	createdContactID     string
+	createContactErr     error
+	updateContactErr     error
+	deleteContactErr     error
+	importedContactID    string
+	importContactErr     error
+	exportContactData    []byte
+	exportContactErr     error
 
 	// Captures
 	createdCalPath          string
@@ -107,6 +110,11 @@ type mockCalDAVClient struct {
 	importedTodoData        []byte
 	exportedTodoCalPath     string
 	exportedTodoUID         string
+	createdAddressBookPath  string
+	createdAddressBookName  string
+	deletedAddressBookPath  string
+	renamedAddressBookPath  string
+	renamedAddressBookName  string
 	listContactsBookPath    string
 	gotContactBookPath      string
 	gotContactID            string
@@ -244,6 +252,22 @@ func (m *mockCalDAVClient) ExportTodoICS(calendarPath, uid string) ([]byte, erro
 
 func (m *mockCalDAVClient) GetAddressBooks() ([]caldav.AddressBook, error) {
 	return m.addressBooks, m.addressBooksErr
+}
+
+func (m *mockCalDAVClient) CreateAddressBook(name string) (string, error) {
+	m.createdAddressBookName = name
+	return m.createdAddressBookPath, m.createAddressBookErr
+}
+
+func (m *mockCalDAVClient) DeleteAddressBook(path string) error {
+	m.deletedAddressBookPath = path
+	return m.deleteAddressBookErr
+}
+
+func (m *mockCalDAVClient) RenameAddressBook(path, newName string) error {
+	m.renamedAddressBookPath = path
+	m.renamedAddressBookName = newName
+	return m.renameAddressBookErr
 }
 
 func (m *mockCalDAVClient) ListContacts(addressBookPath string) ([]caldav.Contact, error) {

@@ -41,6 +41,9 @@ type CalDAVClient interface {
 
 	// Contacts
 	GetAddressBooks() ([]caldav.AddressBook, error)
+	CreateAddressBook(name string) (string, error)
+	DeleteAddressBook(path string) error
+	RenameAddressBook(path, newName string) error
 	ListContacts(addressBookPath string) ([]caldav.Contact, error)
 	GetContact(addressBookPath, idOrPath string) (*caldav.Contact, error)
 	CreateContact(addressBookPath string, contact caldav.ContactData) (string, error)

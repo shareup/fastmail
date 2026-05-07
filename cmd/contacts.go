@@ -611,7 +611,7 @@ func runContactsExport(client CalDAVClient, out, stderr io.Writer, idOrPath, add
 }
 
 func resolveAddressBookPath(client CalDAVClient, nameOrPath string) (string, error) {
-	if err := validateContactIdentifier(nameOrPath); err != nil {
+	if err := validateAddressBookTarget(nameOrPath); err != nil {
 		return "", err
 	}
 	books, err := client.GetAddressBooks()
@@ -621,6 +621,11 @@ func resolveAddressBookPath(client CalDAVClient, nameOrPath string) (string, err
 	nameOrPathLower := strings.ToLower(strings.TrimSpace(nameOrPath))
 	for _, book := range books {
 		if book.Path == nameOrPath || strings.ToLower(strings.TrimSpace(book.Name)) == nameOrPathLower {
+			return book.Path, nil
+		}
+	}
+	for _, book := range books {
+		if strings.ToLower(addressBookPathID(book.Path)) == nameOrPathLower {
 			return book.Path, nil
 		}
 	}

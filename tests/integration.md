@@ -3857,3 +3857,143 @@ FASTMAIL_APP_PASSWORD=bad fm contacts list
 - Should fail with a CardDAV/CalDAV authentication error
 - Should not print the app password
 - Exit code: 1
+
+---
+
+## 38. Address Books
+
+These tests verify CardDAV address book container support. The canonical command is `address-book`; `ab` is an alias. Address books hold contacts and can be referenced by path, display name, or path identifier where practical.
+
+### 38.1 List address books
+
+```bash
+fm address-book list
+```
+
+- Should list existing address books, including the default contacts address book
+- Empty address book lists should leave stdout empty and print "No address books found" to stderr
+- Exit code: 0
+
+### 38.2 List address books with alias
+
+```bash
+fm ab list
+```
+
+- Should behave the same as `fm address-book list`
+- Exit code: 0
+
+### 38.3 List address books (JSON, JSONL, quiet, custom fields)
+
+```bash
+fm address-book list -o json --fields "id,name,path,description" | jq .
+fm address-book list -o jsonl --fields "name,path" | jq -c .
+fm address-book list -q
+fm address-book list --fields "name,path"
+```
+
+- JSON should be a valid array
+- JSONL should be one object per line
+- Quiet output should print stable address book paths only
+- Custom fields should limit the output columns/properties, including the stable path identifier `id`
+
+### 38.4 Create address book (dry-run, no auth/server required)
+
+```bash
+fm address-book create "Team Contacts" --dry-run
+```
+
+- Should print a dry-run message to stderr
+- Should not require CardDAV auth or server access in dry-run mode
+- Exit code: 0
+
+### 38.5 Create address book (real)
+
+```bash
+BOOK=$(fm address-book create "Team Contacts")
+fm address-book list --fields "name,path"
+```
+
+- Create should print the new address book path to stdout
+- List should show the new address book
+- Exit code: 0
+
+### 38.6 Rename address book
+
+```bash
+BOOK=$(fm address-book create "Team Contacts")
+fm address-book rename "$BOOK" "Clients"
+fm address-book list --fields "name,path"
+```
+
+- Rename should accept a stable path
+- List should show the new display name while preserving the path
+- Exit code: 0
+
+### 38.7 Rename address book (dry-run)
+
+```bash
+fm address-book rename Clients "Client Contacts" --dry-run
+```
+
+- Should print a dry-run message to stderr
+- Should not require CardDAV auth or server access in dry-run mode
+- Exit code: 0
+
+### 38.8 Delete address book (non-interactive without --force)
+
+```bash
+BOOK=$(fm address-book create "Delete Prompt Address Book")
+printf '' | fm address-book delete "$BOOK"
+fm address-book delete "$BOOK" --force
+```
+
+- Non-interactive delete without `--force` should fail
+- Error should tell the user to use `--force`
+- Force delete should remove the address book
+
+### 38.9 Delete address book by identifier
+
+```bash
+BOOK=$(fm address-book create "Team Contacts")
+fm address-book rename "$BOOK" "Clients"
+fm address-book delete team-contacts --force
+```
+
+- Delete should accept the stable path identifier
+- Exit code: 0
+
+### 38.10 Invalid address book names and identifiers
+
+```bash
+fm address-book create "../Unsafe"
+fm address-book rename "../Unsafe" "Safe" --dry-run
+fm address-book delete "team?x=1" --force
+```
+
+- Should reject traversal, query parameters, fragments, percent-encoded names, path separators in names, and control characters
+- Exit code: 1
+
+### 38.11 Bad app password for address books
+
+```bash
+FASTMAIL_APP_PASSWORD=bad fm address-book list
+```
+
+- Should fail with a CardDAV/CalDAV authentication error
+- Should not print the app password
+- Exit code: 1
+
+### 38.12 Delete address book (confirmation prompt, type "n")
+
+```bash
+BOOK=$(fm address-book create "TTY Cancel Address Book")
+fm address-book delete "$BOOK"
+# Type: n
+fm address-book list --fields "path,name" | grep "$BOOK"
+fm address-book delete "$BOOK" --force
+```
+
+- First delete should ask for confirmation and cancel
+- Address book should still exist after cancellation
+- Force delete should remove it

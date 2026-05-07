@@ -913,7 +913,7 @@ defmodule Fakemail.Server do
       request.method == "OPTIONS" ->
         {response(200, "text/plain", "", [
            {"dav", "1, 3, calendar-access, addressbook"},
-           {"allow", "OPTIONS, PROPFIND, REPORT, GET, PUT, DELETE, MKCALENDAR, PROPPATCH"}
+           {"allow", "OPTIONS, PROPFIND, REPORT, GET, PUT, DELETE, MKCALENDAR, MKCOL, PROPPATCH"}
          ]), state}
 
       request.method == "PROPFIND" ->
@@ -933,6 +933,9 @@ defmodule Fakemail.Server do
 
       request.method == "MKCALENDAR" ->
         handle_mkcalendar(request, state)
+
+      request.method == "MKCOL" ->
+        handle_mkcol(request, state)
 
       request.method == "PROPPATCH" ->
         handle_proppatch(request, state)
@@ -1144,6 +1147,15 @@ defmodule Fakemail.Server do
 
         {no_content(), state}
 
+      Map.has_key?(state.address_books, path) ->
+        state = %{
+          state
+          | address_books: Map.delete(state.address_books, path),
+            address_book_order: Enum.reject(state.address_book_order, &(&1 == path))
+        }
+
+        {no_content(), state}
+
       true ->
         case calendar_for_object_path(state, request.path) do
           {cal_path, calendar} ->
@@ -1195,20 +1207,60 @@ defmodule Fakemail.Server do
     end
   end
 
+  defp handle_mkcol(request, state) do
+    with :ok <- validate_xml(request.body, ["mkcol"]),
+         display_name when display_name != "" <- xml_text(request.body, "displayname") do
+      path = ensure_trailing_slash(request.path)
+
+      cond do
+        not String.starts_with?(path, "/dav/addressbooks/#{@username}/") ->
+          {text(403, "address book creation not allowed"), state}
+
+        Map.has_key?(state.address_books, path) ->
+          {text(405, "address book already exists"), state}
+
+        true ->
+          book = %{
+            path: path,
+            name: display_name,
+            description: xml_text(request.body, "addressbook-description"),
+            objects: %{}
+          }
+
+          state = %{
+            state
+            | address_books: Map.put(state.address_books, path, book),
+              address_book_order: state.address_book_order ++ [path]
+          }
+
+          {response(201, "text/plain", ""), state}
+      end
+    else
+      {:error, reason} -> {text(400, "malformed XML: #{inspect(reason)}"), state}
+      _ -> {text(400, "displayname is required"), state}
+    end
+  end
+
   defp handle_proppatch(request, state) do
     with :ok <- validate_xml(request.body, ["propertyupdate"]),
          display_name when display_name != "" <- xml_text(request.body, "displayname") do
       path = ensure_trailing_slash(request.path)
 
-      case state.calendars[path] do
-        nil ->
-          {text(404, "calendar not found"), state}
-
-        calendar ->
-          calendar = %{calendar | name: display_name}
+      cond do
+        Map.has_key?(state.calendars, path) ->
+          calendar = %{state.calendars[path] | name: display_name}
           state = %{state | calendars: Map.put(state.calendars, path, calendar)}
           props = "<D:displayname>#{xml_escape(display_name)}</D:displayname>"
           {xml(207, multistatus([prop_response(path, props)])), state}
+
+        Map.has_key?(state.address_books, path) ->
+          book = %{state.address_books[path] | name: display_name}
+          state = %{state | address_books: Map.put(state.address_books, path, book)}
+          props = "<D:displayname>#{xml_escape(display_name)}</D:displayname>"
+          {xml(207, multistatus([prop_response(path, props)])), state}
+
+        true ->
+          {text(404, "collection not found"), state}
       end
     else
       {:error, reason} -> {text(400, "malformed XML: #{inspect(reason)}"), state}

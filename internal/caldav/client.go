@@ -195,7 +195,18 @@ func (c *Client) FindAddressBookHomeSet(ctx context.Context) (string, error) {
 
 // resolveURL resolves a potentially relative path against the client endpoint.
 func (c *Client) resolveURL(path string) (string, error) {
-	base, err := url.Parse(c.endpoint)
+	return resolveURLAgainst(c.endpoint, path)
+}
+
+func (c *Client) resolveCardURL(path string) (string, error) {
+	if _, err := c.CardDAVClient(); err != nil {
+		return "", err
+	}
+	return resolveURLAgainst(c.cardEndpoint, path)
+}
+
+func resolveURLAgainst(baseURL, path string) (string, error) {
+	base, err := url.Parse(baseURL)
 	if err != nil {
 		return "", err
 	}
@@ -240,8 +251,76 @@ func (c *Client) MkCalendar(ctx context.Context, path, displayName string) error
 	return nil
 }
 
+// MkAddressBook creates a new address book using the CardDAV MKCOL method.
+func (c *Client) MkAddressBook(ctx context.Context, path, displayName string) error {
+	body := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8" ?>
+<D:mkcol xmlns:D="DAV:" xmlns:CARD="urn:ietf:params:xml:ns:carddav">
+  <D:set>
+    <D:prop>
+      <D:resourcetype>
+        <D:collection/>
+        <CARD:addressbook/>
+      </D:resourcetype>
+      <D:displayname>%s</D:displayname>
+    </D:prop>
+  </D:set>
+</D:mkcol>`, xmlEscape(displayName))
+
+	resolved, err := c.resolveCardURL(path)
+	if err != nil {
+		return fmt.Errorf("failed to resolve MKCOL URL: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, "MKCOL", resolved, strings.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("failed to create MKCOL request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/xml; charset=utf-8")
+
+	resp, err := c.httpC.Do(req)
+	if err != nil {
+		return fmt.Errorf("MKCOL request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("MKCOL failed with status %d", resp.StatusCode)
+	}
+	return nil
+}
+
 // PropPatchDisplayName changes the display name of a calendar via PROPPATCH.
 func (c *Client) PropPatchDisplayName(ctx context.Context, path, newName string) error {
+	return c.propPatchDisplayName(ctx, path, newName, false)
+}
+
+// PropPatchAddressBookDisplayName changes an address book display name via PROPPATCH.
+func (c *Client) PropPatchAddressBookDisplayName(ctx context.Context, path, newName string) error {
+	return c.propPatchDisplayName(ctx, path, newName, true)
+}
+
+// DeleteAddressBook deletes a CardDAV address book collection.
+func (c *Client) DeleteAddressBook(ctx context.Context, path string) error {
+	resolved, err := c.resolveCardURL(path)
+	if err != nil {
+		return fmt.Errorf("failed to resolve DELETE URL: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, resolved, nil)
+	if err != nil {
+		return fmt.Errorf("failed to create DELETE request: %w", err)
+	}
+	resp, err := c.httpC.Do(req)
+	if err != nil {
+		return fmt.Errorf("DELETE request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted {
+		return fmt.Errorf("DELETE failed with status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (c *Client) propPatchDisplayName(ctx context.Context, path, newName string, cardDAV bool) error {
 	body := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8" ?>
 <D:propertyupdate xmlns:D="DAV:">
   <D:set>
@@ -251,7 +330,13 @@ func (c *Client) PropPatchDisplayName(ctx context.Context, path, newName string)
   </D:set>
 </D:propertyupdate>`, xmlEscape(newName))
 
-	resolved, err := c.resolveURL(path)
+	var resolved string
+	var err error
+	if cardDAV {
+		resolved, err = c.resolveCardURL(path)
+	} else {
+		resolved, err = c.resolveURL(path)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to resolve PROPPATCH URL: %w", err)
 	}

@@ -36,6 +36,15 @@ assert_stderr_contains() {
     return 1
 }
 
+assert_stderr_not_contains() {
+    local needle="$1"
+    if ! grep -Fq -- "$needle" "$RUN_STDERR_FILE"; then
+        return 0
+    fi
+    echo "assertion failed: stderr unexpectedly contained '$needle'" >&2
+    return 1
+}
+
 assert_stdout_empty() {
     if [[ ! -s "$RUN_STDOUT_FILE" ]]; then
         return 0

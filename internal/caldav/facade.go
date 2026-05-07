@@ -86,6 +86,23 @@ func (f *Facade) CreateCalendar(name string) (string, error) {
 	return path, f.client.MkCalendar(ctx, path, displayName)
 }
 
+// CreateAddressBook creates a new address book with the given name and returns its path.
+func (f *Facade) CreateAddressBook(name string) (string, error) {
+	ctx := context.Background()
+	homeSet, err := f.client.FindAddressBookHomeSet(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	displayName, slug, err := NormalizeAddressBookCreateName(name)
+	if err != nil {
+		return "", err
+	}
+	path := ensureTrailingSlash(homeSet) + slug + "/"
+
+	return path, f.client.MkAddressBook(ctx, path, displayName)
+}
+
 // DeleteCalendar deletes the calendar at the given path.
 func (f *Facade) DeleteCalendar(path string) error {
 	return f.client.RemoveAll(context.Background(), path)
@@ -94,6 +111,16 @@ func (f *Facade) DeleteCalendar(path string) error {
 // RenameCalendar changes the display name of a calendar.
 func (f *Facade) RenameCalendar(path, newName string) error {
 	return f.client.PropPatchDisplayName(context.Background(), path, newName)
+}
+
+// DeleteAddressBook deletes the address book at the given path.
+func (f *Facade) DeleteAddressBook(path string) error {
+	return f.client.DeleteAddressBook(context.Background(), path)
+}
+
+// RenameAddressBook changes the display name of an address book.
+func (f *Facade) RenameAddressBook(path, newName string) error {
+	return f.client.PropPatchAddressBookDisplayName(context.Background(), path, newName)
 }
 
 // ListEvents returns events in the given calendar matching the filter.

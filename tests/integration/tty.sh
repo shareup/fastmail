@@ -66,6 +66,12 @@ TTY
      fastmail contacts show "$TTY_CONTACT" --address-book Contacts --fields id,fullName
      fastmail contacts delete "$TTY_CONTACT" --address-book Contacts --force
 
+   Address book:
+     TTY_AB=$(fastmail address-book create "TTY Cancel Address Book")
+     fastmail address-book delete "$TTY_AB"
+     fastmail address-book list -o plain --fields path,name | grep -F "$TTY_AB"
+     fastmail address-book delete "$TTY_AB" --force
+
 4. binary download to TTY
    fastmail email download email-1 report.pdf
    Confirm it errors and tells the user to use --file, --dir, or redirection.
